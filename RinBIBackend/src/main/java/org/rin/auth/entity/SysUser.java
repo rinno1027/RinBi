@@ -51,6 +51,11 @@ public class SysUser {
      */
     private Integer status;
 
+    /**
+     * 用户选择的模型 ID（llm_model.id）；为空表示跟随全局默认模型。
+     */
+    private Long llmModelId;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

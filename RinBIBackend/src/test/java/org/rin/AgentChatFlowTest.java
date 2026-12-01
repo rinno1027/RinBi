@@ -17,6 +17,7 @@ import org.rin.auth.AuthUser;
 import org.rin.agent.ReasoningStreamClient;
 import org.rin.agent.dto.ChatResponse;
 import org.rin.agent.dto.ReasoningStreamResult;
+import org.rin.model.ModelConfigService;
 import org.rin.rule.StatRuleService;
 import org.rin.rule.dto.StatRuleInputFieldRequest;
 import org.rin.rule.dto.StatRuleRequest;
@@ -77,6 +78,13 @@ class AgentChatFlowTest {
 
     @MockitoBean
     private StreamingChatModel chatModel;
+
+    /**
+     * 模型配置改由数据库管理，这里固定返回 null 让 LlmService 使用上面 mock 的兜底模型，
+     * 避免测试结果受本地 llm_model 表内容影响。
+     */
+    @MockitoBean
+    private ModelConfigService modelConfigService;
 
     @MockitoBean
     private ReasoningStreamClient reasoningStreamClient;

@@ -12,6 +12,8 @@ import org.rin.agent.dto.ReasoningStreamResult;
 import org.rin.config.AgentProperties;
 import org.rin.config.OpenAiChatModelOptions;
 import org.rin.exception.ChatCancelledException;
+import org.rin.model.ModelContext;
+import org.rin.model.ModelRuntime;
 import org.rin.task.ChatTask;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,11 +50,16 @@ public class OpenAiReasoningStreamClient implements ReasoningStreamClient {
     private static final int DEFAULT_TIMEOUT_SECONDS = 300;
 
     private final AgentProperties properties;
-    private final StreamingChatModel reasoningChatModel;
+
+    /**
+     * 兜底推理模型：仅当配置了 {@code agent.llm.base-url} 时才会创建。
+     *
+     * <p>模型配置已迁移到 llm_model 表，正常情况下由 {@link ModelContext} 提供。</p>
+     */
+    private volatile StreamingChatModel fallbackReasoningModel;
 
     public OpenAiReasoningStreamClient(AgentProperties properties) {
         this.properties = properties;
-        this.reasoningChatModel = buildReasoningChatModel(properties);
     }
 
 
@@ -78,7 +85,7 @@ public class OpenAiReasoningStreamClient implements ReasoningStreamClient {
                 .build();
 
         try {
-            reasoningChatModel.chat(request, new StreamingChatResponseHandler() {
+            resolveChatModel().chat(request, new StreamingChatResponseHandler() {
                 @Override
                 public void onPartialResponse(String partialResponse) {
                     // 任务已取消：忽略后续分片，避免继续向前端推送并累积 token。
@@ -168,7 +175,6 @@ public class OpenAiReasoningStreamClient implements ReasoningStreamClient {
                 .logResponses(Boolean.TRUE.equals(llm.getLogResponses()))
                 .maxTokens(llm.getMaxTokens())
                 .temperature(llm.getTemperature())
-                .topP(0.8D)
                 .timeout(Duration.ofSeconds(resolveTimeoutSeconds(llm.getTimeoutSeconds())))
                 // 关键：开启思考内容回传，LangChain4j 才会把 reasoning_content 交给 onPartialThinking；
                 // 它只影响响应解析，请求体中的 thinking.type 由 applyReasoningOptions 写入。
@@ -181,7 +187,7 @@ public class OpenAiReasoningStreamClient implements ReasoningStreamClient {
      * 阻塞等待流结束；超时、线程被中断或被取消时抛出异常，避免请求线程永久挂起。
      */
     private void awaitCompletion(CountDownLatch completed, ChatTask task) {
-        int timeoutSeconds = resolveTimeoutSeconds(properties.getLlm().getTimeoutSeconds());
+        int timeoutSeconds = resolveTimeoutSeconds();
         try {
             // 比模型自身的读取超时多留一点余量，正常情况下由模型先触发 onError/onComplete。
             long waitSeconds = timeoutSeconds + 30L;
@@ -214,6 +220,35 @@ public class OpenAiReasoningStreamClient implements ReasoningStreamClient {
         } catch (RuntimeException e) {
             log.debug("推送流式分片失败: {}", safeMessage(e));
         }
+    }
+
+    private int resolveTimeoutSeconds() {
+        ModelRuntime runtime = ModelContext.currentOrNull();
+        if (runtime != null) {
+            return runtime.timeoutSeconds();
+        }
+        return resolveTimeoutSeconds(properties.getLlm().getTimeoutSeconds());
+    }
+
+    /**
+     * 取推理模型：数据库配置优先，其次使用 agent.llm.* 的兜底模型（延迟创建）。
+     */
+    private StreamingChatModel resolveChatModel() {
+        ModelRuntime runtime = ModelContext.currentOrNull();
+        if (runtime != null) {
+            return runtime.reasoningModel();
+        }
+        StreamingChatModel model = fallbackReasoningModel;
+        if (model == null) {
+            synchronized (this) {
+                model = fallbackReasoningModel;
+                if (model == null) {
+                    model = buildReasoningChatModel(properties);
+                    fallbackReasoningModel = model;
+                }
+            }
+        }
+        return model;
     }
 
     private int resolveTimeoutSeconds(Integer timeoutSeconds) {

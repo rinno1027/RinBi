@@ -14,6 +14,8 @@ import org.rin.agent.dto.QueryTable;
 import org.rin.agent.dto.ReasoningStreamResult;
 import org.rin.config.AgentProperties;
 import org.rin.exception.ChatCancelledException;
+import org.rin.model.ModelContext;
+import org.rin.model.ModelRuntime;
 import org.rin.report.dto.ReportPlan;
 import org.rin.task.ChatTask;
 import org.slf4j.Logger;
@@ -23,6 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StreamUtils;
+import org.springframework.util.StringUtils;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -41,11 +44,12 @@ public class LlmService {
     private static final Logger log = LoggerFactory.getLogger(LlmService.class);
 
     /**
-     * 由 {@link org.rin.config.LlmConfig#openAiStreamingChatModel(AgentProperties)} 提供的
-     * 流式模型（标注了 @Primary）。LangChain4j 1.x 已移除阻塞式 {@code generate(...)}，
-     * 因此这里统一走流式接口，需要完整文本时由 {@link #call(String, String)} 汇总。
+     * 兜底模型：仅当配置了 {@code agent.llm.base-url} 时才会注册。
+     *
+     * <p>模型配置已迁移到 llm_model 表，正常情况下由 {@link ModelContext}
+     * 提供当前请求使用的模型，这里只保留给本地临时调试使用。</p>
      */
-    @Autowired
+    @Autowired(required = false)
     private StreamingChatModel chatModel;
 
     /**
@@ -70,9 +74,13 @@ public class LlmService {
     @Value("classpath:prompts/report-system.txt")
     private Resource reportPrompt;
 
+    @Value("classpath:prompts/summary-system.txt")
+    private Resource summaryPrompt;
+
     private String planSystemPrompt;
     private String formatSystemPrompt;
     private String reportSystemPrompt;
+    private String summarySystemPrompt;
 
     /**
      * Bean 初始化时一次性读取提示词文件，避免每次请求都做磁盘 IO。
@@ -82,6 +90,7 @@ public class LlmService {
         this.planSystemPrompt = readPrompt(planPrompt, "prompts/plan-system.txt");
         this.formatSystemPrompt = readPrompt(formatPrompt, "prompts/format-system.txt");
         this.reportSystemPrompt = readPrompt(reportPrompt, "prompts/report-system.txt");
+        this.summarySystemPrompt = readPrompt(summaryPrompt, "prompts/summary-system.txt");
     }
 
     private String readPrompt(Resource resource, String path) {
@@ -217,6 +226,35 @@ public class LlmService {
     }
 
     /**
+     * 把历史对话压缩成中文摘要，供新会话继续使用。
+     *
+     * <p>上下文接近模型上限时，rollover 流程会调用本方法生成摘要；生成失败
+     * 返回 {@code null}，由调用方回退到确定性的本地摘要，保证新建会话不会失败。</p>
+     *
+     * @param sourceText 历史对话文本（已按 agent.context.summary-source-chars 截断）
+     * @param maxChars   摘要最大字符数
+     */
+    public String summarize(String sourceText, int maxChars) {
+        if (!StringUtils.hasText(sourceText)) {
+            return "";
+        }
+        int limit = maxChars <= 0 ? 2000 : maxChars;
+        String userPrompt = "请总结以下历史对话，摘要不超过 " + limit + " 字：\n\n"
+                + sourceText;
+        try {
+            String raw = call(summarySystemPrompt, userPrompt, null);
+            String summary = raw == null ? "" : raw.trim();
+            if (summary.isEmpty()) {
+                return null;
+            }
+            return summary.length() > limit ? summary.substring(0, limit) + "..." : summary;
+        } catch (RuntimeException e) {
+            log.warn("生成跨会话摘要失败: {}", safeMessage(e));
+            return null;
+        }
+    }
+
+    /**
      * 用模型把结构化结果整理为 Markdown。失败时由调用方回退到本地表格。
      */
     public String format(String question, QueryTable table, int totalRows,
@@ -321,7 +359,8 @@ public class LlmService {
         CountDownLatch completed = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         try {
-            chatModel.chat(request, new StreamingChatResponseHandler() {
+            StreamingChatModel model = resolveChatModel();
+            model.chat(request, new StreamingChatResponseHandler() {
                 @Override
                 public void onPartialResponse(String partialResponse) {
                     // 取消后不再累积分片：模型流即使还在返回，也不会再产生任何输出。
@@ -377,8 +416,27 @@ public class LlmService {
     }
 
     private int resolveStreamTimeoutSeconds() {
+        ModelRuntime runtime = ModelContext.currentOrNull();
+        if (runtime != null) {
+            return runtime.timeoutSeconds();
+        }
         Integer timeout = properties.getLlm().getTimeoutSeconds();
         return timeout == null || timeout <= 0 ? 300 : timeout;
+    }
+
+    /**
+     * 取当前请求使用的模型：数据库配置优先，其次兼容 agent.llm.* 配置的兜底模型。
+     */
+    private StreamingChatModel resolveChatModel() {
+        ModelRuntime runtime = ModelContext.currentOrNull();
+        if (runtime != null) {
+            return runtime.chatModel();
+        }
+        if (chatModel == null) {
+            throw new IllegalStateException(
+                    "未配置可用的大模型，请联系管理员在「管理控制台 → 模型配置」中新增模型");
+        }
+        return chatModel;
     }
 
     private QueryPlan parsePlan(String raw) {

@@ -17,8 +17,13 @@ import java.time.Duration;
  *
  * <p>LangChain4j 1.x 起阻塞式 {@code generate(...)} 已移除，业务侧统一使用
  * {@link StreamingChatModel}：由调用方在流结束后汇总文本。因此这里只注册流式模型。</p>
+ *
+ * <p>正常运行时模型配置保存在 {@code llm_model} 表并由
+ * {@link org.rin.model.ModelConfigService} 解析，本类只在显式配置
+ * {@code agent.llm.base-url} 时提供兜底模型，方便离线调试与单元测试。</p>
  */
 @Configuration
+@ConditionalOnProperty(prefix = "agent.llm", name = "base-url")
 public class LlmConfig {
 
     private static final int DEFAULT_TIMEOUT_SECONDS = 300;
@@ -39,7 +44,6 @@ public class LlmConfig {
                 .logRequests(Boolean.TRUE.equals(llm.getLogRequests()))
                 .logResponses(Boolean.TRUE.equals(llm.getLogResponses()))
                 .maxTokens(llm.getMaxTokens())
-                .topP(0.8D)
                 .temperature(llm.getTemperature())
                 .timeout(Duration.ofSeconds(resolveTimeoutSeconds(llm.getTimeoutSeconds())))
                 .frequencyPenalty(0D)
@@ -57,17 +61,25 @@ public class LlmConfig {
     @ConditionalOnProperty(prefix = "agent.llm.ollama", name = "enabled", havingValue = "true", matchIfMissing = true)
     public OllamaStreamingChatModel ollamaStreamModel(AgentProperties properties) {
         AgentProperties.Ollama ollama = properties.getLlm().getOllama();
-        return OllamaStreamingChatModel.builder()
-                .modelName(ollama.getModelName())
-                .baseUrl(ollama.getBaseUrl())
-                .logRequests(Boolean.TRUE.equals(properties.getLlm().getLogRequests()))
-                .logResponses(Boolean.TRUE.equals(properties.getLlm().getLogResponses()))
-                .numCtx(8000)
-                .topP(0.8D)
-                .temperature(properties.getLlm().getTemperature())
-                .timeout(Duration.ofSeconds(resolveTimeoutSeconds(properties.getLlm().getTimeoutSeconds())))
-                .returnThinking(Boolean.TRUE.equals(properties.getLlm().getReturnThinking()))
-                .build();
+        OllamaStreamingChatModel.OllamaStreamingChatModelBuilder builder =
+                OllamaStreamingChatModel.builder()
+                        .modelName(ollama.getModelName())
+                        .baseUrl(ollama.getBaseUrl())
+                        .logRequests(Boolean.TRUE.equals(properties.getLlm().getLogRequests()))
+                        .logResponses(Boolean.TRUE.equals(properties.getLlm().getLogResponses()))
+                        .numCtx(8000)
+                        .temperature(properties.getLlm().getTemperature())
+                        .timeout(Duration.ofSeconds(resolveTimeoutSeconds(
+                                properties.getLlm().getTimeoutSeconds())))
+                        .returnThinking(Boolean.TRUE.equals(
+                                properties.getLlm().getReturnThinking()));
+        // Ollama 的思考开关是请求体 think；thinkingType 未配置时使用模型默认行为。
+        Boolean think = OllamaThinkingOptions.resolve(ollama.getBaseUrl(),
+                ollama.getModelName(), properties.getLlm().getThinkingType());
+        if (think != null) {
+            builder.think(think);
+        }
+        return builder.build();
     }
 
     private int resolveTimeoutSeconds(Integer timeoutSeconds) {

@@ -18,6 +18,9 @@ import org.rin.exception.NotFoundException;
 import org.rin.history.HistoryService;
 import org.rin.history.HistoryService.HistoryExchange;
 import org.rin.history.entity.ChatConversation;
+import org.rin.model.ModelConfigService;
+import org.rin.model.ModelContext;
+import org.rin.model.ModelRuntime;
 import org.rin.report.dto.ReportChatRequest;
 import org.rin.report.dto.ReportFileInfo;
 import org.rin.report.dto.ReportPlan;
@@ -49,6 +52,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -88,6 +92,9 @@ public class ReportService {
 
     @Autowired
     private LlmService llmService;
+
+    @Autowired
+    private ModelConfigService modelConfigService;
 
     @Autowired
     private SchemaService schemaService;
@@ -167,7 +174,8 @@ public class ReportService {
                 .template(toTemplateInfo(entity))
                 .promptLimit(maxPromptChars())
                 .inputChars(historyService.inputChars(userId, conversation))
-                .inputLimit(historyService.maxConversationChars())
+                .inputLimit(historyService.contextChars(userId, HistoryService.FEATURE_REPORT))
+                .warnRatio(historyService.warnRatio())
                 .timestamp(OffsetDateTime.now().format(TIMESTAMP_FORMAT))
                 .build();
         try {
@@ -216,7 +224,8 @@ public class ReportService {
 
     /**
      * 智能报表会话的一次取数/调整：复用会话绑定的模板，按本轮需求重新规划 SQL 与填充映射。
-     * 累计输入超过 {@code agent.report.max-conversation-chars} 时要求新建会话并重新上传模板。
+     * 累计输入超过当前模型上下文上限（未配置时回退 {@code agent.report.max-conversation-chars}）
+     * 时要求创建续接会话（自动复用模板并带入摘要）。
      */
     public ChatResponse chat(Long userId, String conversationId, Long templateId, String database,
                              String requirement, List<Long> ruleIds) {
@@ -229,9 +238,13 @@ public class ReportService {
         // POST /api/agent/conversations/{id}/stop 取消它并中断本次生成。
         ChatTask task = chatTaskRegistry.start(userId, conversation);
         task.bind();
+        // 报表生成同样按用户偏好选择模型，模型调用阶段只从上下文读取。
+        ModelRuntime runtime = modelConfigService.resolveForUser(userId);
+        ModelContext.bind(runtime);
         try {
             return doChat(userId, conversation, templateId, database, requirement, ruleIds, task);
         } finally {
+            ModelContext.unbind();
             task.unbind();
             chatTaskRegistry.finish(task);
         }
@@ -295,6 +308,12 @@ public class ReportService {
                 : prompt;
         String previousPlanJson = templateEntity.getPlanJson();
         String historyText = buildReportHistory(userId, conversation);
+        // 续接会话：把上一会话摘要带入报表规划提示词。
+        String contextSummary = historyService.contextSummary(userId, conversation);
+        if (StringUtils.hasText(contextSummary)) {
+            historyText = "上一会话摘要：\n" + contextSummary
+                    + (StringUtils.hasText(historyText) ? "\n\n" + historyText : "");
+        }
 
         // 输入上限：先校验单轮提示词，再校验会话累计消耗，避免超长上下文直接打到模型
         int promptChars = llmService.reportPromptChars(effectivePrompt, requestedDatabase,
@@ -302,14 +321,14 @@ public class ReportService {
         int promptLimit = maxPromptChars();
         if (promptChars > promptLimit) {
             throw new InputLimitException("本轮报表输入已达到模型单轮上限（" + promptChars + "/"
-                    + promptLimit + " 字符），请精简需求，或新建报表会话并重新上传模板");
+                    + promptLimit + " 字符），请精简需求，或创建新会话（会自动复用当前模板并带入摘要）");
         }
         long usedChars = historyService.inputChars(userId, conversation);
-        int totalLimit = historyService.maxConversationChars();
+        int totalLimit = historyService.contextChars(userId, HistoryService.FEATURE_REPORT);
         if (usedChars + promptChars > totalLimit) {
             throw new InputLimitException("当前报表会话累计输入已达到模型上限（"
                     + (usedChars + promptChars) + "/" + totalLimit
-                    + " 字符），请新建会话并重新上传模板后继续调整");
+                    + " 字符），请创建新会话（会自动复用当前模板并带入摘要）后继续调整");
         }
 
         ReportPlan plan;
@@ -378,6 +397,7 @@ public class ReportService {
                 .promptLimit(promptLimit)
                 .inputChars(totalChars)
                 .inputLimit(totalLimit)
+                .warnRatio(historyService.warnRatio())
                 .report(ReportFileInfo.builder()
                         .fileId(saved.id())
                         .fileName(saved.fileName())
@@ -574,6 +594,7 @@ public class ReportService {
                     .row(row)
                     .col(col)
                     .value(value)
+                    .placeholder(mapping.getColumn())
                     .build());
         }
 
@@ -603,27 +624,10 @@ public class ReportService {
                 }
             }
             QueryResult result = requireResult(results, mapping.getSource());
-            List<Integer> columnIndexes = new ArrayList<>();
-            List<String> headers = new ArrayList<>();
-            if (mapping.getColumns() == null || mapping.getColumns().isEmpty()) {
-                for (int i = 0; i < result.getColumns().size(); i++) {
-                    columnIndexes.add(i);
-                    headers.add(result.getColumns().get(i));
-                }
-            } else {
-                for (String column : mapping.getColumns()) {
-                    int index = resolveColumn(result, column);
-                    columnIndexes.add(index);
-                    headers.add(result.getColumns().get(index));
-                }
-            }
-            if (columnIndexes.isEmpty()) {
-                throw new BadRequestException("表格映射未指定任何结果列：" + sheet.getName()
-                        + " startRow=" + startRow);
-            }
-            if (startCol + columnIndexes.size() - 1 > maxTemplateColumns) {
-                throw new BadRequestException("表格映射超出模板最大列数（" + maxTemplateColumns + "）");
-            }
+            TableColumns tableColumns = resolveTableColumns(sheet, mapping, result,
+                    startRow, startCol, headerRow, maxTemplateColumns, warned);
+            List<Integer> columnIndexes = tableColumns.columnIndexes();
+            List<String> headers = tableColumns.headers();
             if (headerRow != null) {
                 for (int i = 0; i < columnIndexes.size(); i++) {
                     validateCellWritable(sheet, headerRow, startCol + i);
@@ -665,6 +669,120 @@ public class ReportService {
         }
         warnings.addAll(warned);
         return ReportFillPlan.builder().cells(cells).tables(tables).build();
+    }
+
+    /**
+     * 依据模板表头约束表格写入的列，避免模型输出模板中不存在的列（例如模板没有“振幅”
+     * 却把振幅当数据列回填）。数据填充必须遵循模板格式。
+     *
+     * <p>模板列来自表头行：headerRow 指定时用 headerRow，否则用 startRow 的上一行。
+     * 从 startCol 开始识别连续的文本表头（遇到公式列或空列即停止），得到模板列顺序。
+     * 模型给出的 columns 优先与模板列名做归一化匹配，匹配不到时按顺序回退；超出模板
+     * 列数的结果列会被丢弃并在 warnings 里提示，避免破坏模板布局。</p>
+     */
+    private TableColumns resolveTableColumns(ExcelTemplate.Sheet sheet, ReportPlan.TableMapping mapping,
+                                             QueryResult result, int startRow, int startCol,
+                                             Integer headerRow, int maxTemplateColumns,
+                                             Set<String> warned) {
+        List<String> templateHeaders = templateHeaderLabels(sheet, headerRow, startRow, startCol);
+        List<String> requested = mapping.getColumns() == null || mapping.getColumns().isEmpty()
+                ? result.getColumns()
+                : mapping.getColumns();
+
+        int slots = templateHeaders.isEmpty()
+                ? Math.max(1, sheet.getLastColumn() - startCol + 1)
+                : templateHeaders.size();
+        slots = Math.min(slots, maxTemplateColumns - startCol + 1);
+
+        List<Integer> columnIndexes = new ArrayList<>();
+        List<String> headers = new ArrayList<>();
+        Set<Integer> used = new HashSet<>();
+        int positionalCursor = 0;
+        for (int slot = 0; slot < slots; slot++) {
+            String label = slot < templateHeaders.size() ? templateHeaders.get(slot) : "";
+            Integer chosen = null;
+            if (!label.isEmpty()) {
+                for (int s = 0; s < requested.size(); s++) {
+                    if (used.contains(s)) {
+                        continue;
+                    }
+                    if (namesMatch(label, requested.get(s))) {
+                        chosen = s;
+                        break;
+                    }
+                }
+            }
+            if (chosen == null) {
+                while (positionalCursor < requested.size()) {
+                    int s = positionalCursor++;
+                    if (!used.contains(s)) {
+                        chosen = s;
+                        break;
+                    }
+                }
+            }
+            if (chosen == null) {
+                break;
+            }
+            used.add(chosen);
+            int index = resolveColumn(result, requested.get(chosen));
+            columnIndexes.add(index);
+            headers.add(result.getColumns().get(index));
+        }
+
+        if (columnIndexes.isEmpty()) {
+            throw new BadRequestException("表格映射未指定任何结果列：" + sheet.getName()
+                    + " startRow=" + startRow);
+        }
+        for (int s = 0; s < requested.size(); s++) {
+            if (!used.contains(s)) {
+                warned.add("表格 " + sheet.getName() + "! 已忽略模板中不存在的列：“"
+                        + requested.get(s) + "”");
+            }
+        }
+        return new TableColumns(columnIndexes, headers);
+    }
+
+    /**
+     * 读取模板表头行从 startCol 开始的连续文本列名；遇到公式列或空列即停止。
+     */
+    private List<String> templateHeaderLabels(ExcelTemplate.Sheet sheet, Integer headerRow,
+                                              int startRow, int startCol) {
+        int headerIndex = headerRow != null ? headerRow : startRow - 1;
+        List<String> labels = new ArrayList<>();
+        if (headerIndex < 1) {
+            return labels;
+        }
+        for (ExcelTemplate.Row row : sheet.getRows()) {
+            if (row.getRow() != headerIndex) {
+                continue;
+            }
+            for (ExcelTemplate.Cell cell : row.getCells()) {
+                if (cell.getCol() < startCol || cell.getCol() > sheet.getLastColumn()) {
+                    continue;
+                }
+                if (cell.getFormula() != null) {
+                    break;
+                }
+                String label = normalize(cell.getText());
+                if (label == null) {
+                    break;
+                }
+                labels.add(label);
+            }
+        }
+        return labels;
+    }
+
+    private boolean namesMatch(String left, String right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        return normalizeForCompare(left).equals(normalizeForCompare(right));
+    }
+
+    private String normalizeForCompare(String value) {
+        return value.replaceAll("\\s+", "").replace("_", "").toLowerCase(Locale.ROOT);
     }
 
 
@@ -1044,5 +1162,8 @@ public class ReportService {
     }
 
     private record SavedFile(Long id, String fileName) {
+    }
+
+    private record TableColumns(List<Integer> columnIndexes, List<String> headers) {
     }
 }

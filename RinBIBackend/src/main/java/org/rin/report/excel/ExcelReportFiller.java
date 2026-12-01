@@ -32,6 +32,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -39,6 +40,7 @@ import java.util.regex.Pattern;
  *
  * <p>表格区域会按数据行数扩展：先复制模板数据行的样式，再把下方行整体下移。
  * 模板数据行中的横向合并单元格与公式会复制到每一行数据（公式中的相对引用按行偏移平移）。
+ * 单点单元格里的 {{占位符}} 只替换占位符本身，同一格里的固定文字保持不变。
  * 所有坐标均为 1-based。</p>
  */
 @Component
@@ -48,6 +50,11 @@ public class ExcelReportFiller {
     private static final int MAX_CELL_CHARS = 32767;
     private static final Pattern PLAIN_NUMBER =
             Pattern.compile("^-?(0|[1-9]\\d{0,14})(\\.\\d+)?$");
+    /**
+     * 与 {@link ExcelTemplateParser} 里的占位符规则保持一致，形如 {{年度}}。
+     */
+    private static final Pattern PLACEHOLDER_PATTERN =
+            Pattern.compile("\\{\\{\\s*([^{}]{1,40}?)\\s*}}");
 
     public byte[] fill(byte[] templateBytes, ReportFillPlan plan) {
         try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(templateBytes))) {
@@ -317,7 +324,77 @@ public class ExcelReportFiller {
             }
         }
         Row row = getOrCreateRow(sheet, targetRow);
-        writeValue(getOrCreateCell(row, cell.getCol() - 1), cell.getValue());
+        Cell target = getOrCreateCell(row, cell.getCol() - 1);
+        writeValue(target, resolveCellValue(target, cell));
+    }
+
+    /**
+     * 计算写入单元格的最终文本。
+     *
+     * <p>模板单元格里可能同时有固定文字和占位符（如 {@code {{年度}}销售报表}），
+     * 此时只把占位符本身换成数据，保留前后的固定文字，避免把“销售报表”一起冲掉；
+     * 没有占位符的单元格仍按整格覆盖。</p>
+     */
+    private String resolveCellValue(Cell target, ReportFillPlan.CellValue cell) {
+        String templateText = readTemplateText(target);
+        if (templateText == null || templateText.indexOf("{{") < 0) {
+            return cell.getValue();
+        }
+        String merged = mergePlaceholders(templateText, cell.getPlaceholder(), cell.getValue());
+        return merged == null ? cell.getValue() : merged;
+    }
+
+    private String readTemplateText(Cell cell) {
+        if (cell.getCellType() != CellType.STRING) {
+            return null;
+        }
+        try {
+            return cell.getStringCellValue();
+        } catch (RuntimeException e) {
+            log.debug("读取模板单元格文本失败: cell={}, error={}",
+                    cell.getAddress().formatAsString(), safeMessage(e));
+            return null;
+        }
+    }
+
+    /**
+     * 按字段名替换单元格里的占位符；无法判断该替换哪一个时返回 null（调用方退回整格覆盖）。
+     *
+     * <p>优先按字段名匹配（忽略大小写与占位符内的空格）；字段名为空或匹配不上、
+     * 且单元格里只有一个占位符时，替换这个唯一的占位符；一格里有多个占位符又对不上
+     * 字段名时不猜测，避免把数据写到错误的位置。</p>
+     */
+    private String mergePlaceholders(String template, String placeholder, String value) {
+        Matcher matcher = PLACEHOLDER_PATTERN.matcher(template);
+        List<String> names = new ArrayList<>();
+        while (matcher.find()) {
+            names.add(matcher.group(1).trim());
+        }
+        if (names.isEmpty()) {
+            return null;
+        }
+        String expected = placeholder == null ? "" : placeholder.trim();
+        boolean named = !expected.isEmpty()
+                && names.stream().anyMatch(name -> name.equalsIgnoreCase(expected));
+        if (!named && names.size() > 1) {
+            log.warn("单元格里有多个占位符且都对不上字段名 {}，改为整格覆盖: {}", placeholder, template);
+            return null;
+        }
+        String resolvedName = named ? expected : names.get(0);
+        String replacement = value == null ? "" : value;
+        matcher.reset();
+        StringBuilder out = new StringBuilder();
+        boolean replaced = false;
+        while (matcher.find()) {
+            if (matcher.group(1).trim().equalsIgnoreCase(resolvedName)) {
+                matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
+                replaced = true;
+            } else {
+                matcher.appendReplacement(out, Matcher.quoteReplacement(matcher.group()));
+            }
+        }
+        matcher.appendTail(out);
+        return replaced ? out.toString() : null;
     }
 
     private Sheet resolveSheet(Workbook workbook, String name) {

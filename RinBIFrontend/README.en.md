@@ -1,13 +1,23 @@
 # RinBI Frontend
 
+**v2.1** · Efficient, reliable, and secure web client for data Q&A and intelligent reports
+
 [Chinese](./README.md) | **English**
 
 RinBI Frontend is the web client for the RinBI natural-language data assistant. After signing in, users can switch between two features in the header: **Data Q&A** asks questions in natural language and receives a streamed explanation plus a structured result table, optional SQL tracing, and optional ECharts visualizations; **Intelligent report** uploads an Excel template (persisted on the server and downloadable again), generates an Excel report from a natural-language requirement, and keeps refining that same report conversation — every turn produces a new `.xlsx` file. The two features have independent conversation IDs, history lists, and messages. The backend owns authentication, SQL safety checks, query execution, conversation persistence, data-source authorization, and statistical rules.
 
 This document describes the frontend only. Backend setup and API details are in [RinBIBackend/README.en.md](../RinBIBackend/README.en.md).
 
+## v2.1 highlights
+
+- **Model configuration and switching**: pick a model in the sidebar; switching calls `/api/models/context` and immediately refreshes the character limit in the data Q&A context card and report hints.
+- **Context management**: a progress card above the composer shows the current conversation usage; each answer's meta line shows cumulative input characters; a confirmation appears near 75%.
+- **Rollover experience**: a full-screen loading overlay is shown while the summary is generated; after the new conversation is ready, the pending question is automatically resubmitted.
+- **Long-conversation continuity**: the new conversation displays the summary and keeps the full history; report rollover reuses the same Excel template.
+
 ## Table of contents
 
+- [v2.1 highlights](#v21-highlights)
 - [Features](#features)
 - [Tech stack](#tech-stack)
 - [Requirements](#requirements)
@@ -28,21 +38,36 @@ This document describes the frontend only. Backend setup and API details are in 
 
 ## Features
 
-- Login, self-service registration request, pending-approval messaging, and logout.
+### Efficiency
+
 - Header switch between **Data Q&A** and **Intelligent report**, each with its own conversation and history list.
 - SSE chat powered by `fetch` and `ReadableStream`, with live reasoning and answer chunks.
 - Data-source selector with an automatic mode in which the model chooses the database.
 - Per-data-source statistical-rule picker, selected by default and limited to 50 rules.
 - Excel template upload persisted on the server, with a template panel, re-download, and “my templates” list.
 - Report conversations that can be adjusted in natural language after generation; one template per conversation.
-- Context-usage indicator and friendly `INPUT_LIMIT` guidance when a report conversation reaches the model input budget.
-- Server-side conversation history with restore and delete actions, filtered by feature type.
+- Context-usage indicator for both features, a confirmation at `warnRatio` (75% by default), and one-click rollover that creates a new conversation with the previous summary; report rollover reuses the same template.
 - Structured result tables with pagination and optional SQL tracing.
 - Multiple responsive ECharts charts generated only from allow-listed `ChartSpec` fields.
-- Markdown answers sanitized with DOMPurify; chart JSON is stripped during streaming.
 - PDF export of the answer body and charts, loaded on demand.
-- Separate admin pages for user management and data-source management.
+- A single admin console with tabs for user management, data-source management, model configuration, and statistical rules.
 - Responsive layout for desktop and narrow screens.
+
+### Reliability
+
+- Login, self-service registration request, pending-approval messaging, and logout with consistent `401` handling.
+- Server-side conversation history with restore and delete actions, filtered by feature type.
+- Stream interruption, timeout, non-2xx responses, and missing `done` events surface as explicit errors; only `401` resets authentication.
+- Rollover shows a full-screen loading overlay, keeps the pending input on failure, and automatically resubmits the question after the new conversation is ready.
+- A per-turn `INPUT_LIMIT` is not treated as a rollover case; the question stays in the composer so the user can shorten it.
+- Chart data is reused from the result table; asynchronous chart panels are awaited before PDF export.
+
+### Security
+
+- Bearer token attached to every request; `401` clears the session; the admin console is only available to administrators.
+- Markdown answers sanitized with DOMPurify; chart JSON is stripped during streaming and only allow-listed fields are used.
+- Template/report downloads fetch an authenticated Blob before saving; one template per conversation and ownership checks are enforced by the backend.
+- Conversations, reports, history, and model preferences are scoped to the current user; no database credentials are stored in the frontend.
 
 ## Tech stack
 
@@ -104,20 +129,23 @@ The frontend reads Vite variables from `.env.local` during development and from 
 
 ```text
 src/
-├─ App.vue                    # Authentication, feature switch, chat/report state, SSE flow and layout
+├─ App.vue                    # Authentication, feature switch, chat/report state, SSE flow, model picker and layout
 ├─ main.js                    # Vue application entry point
 ├─ api/
 │  ├─ http.js                 # API base URL, JSON request helper, ApiError and 401 handling
 │  ├─ auth.js                 # Registration request, login, current user and logout
 │  ├─ admin.js                # User pagination/approval and data-source CRUD/access APIs
+│  ├─ models.js               # Selectable models, current-user preference and admin model CRUD
 │  ├─ history.js              # Conversation list (filtered by DATA_QA / REPORT), detail and deletion
 │  ├─ rules.js                # Rule pagination, detail, options and CRUD
 │  ├─ report.js               # Template upload/download, report conversation turns, report download
 │  └─ agent.js                # Health, data sources, SSE chat and conversation clearing
 ├─ components/
 │  ├─ LoginView.vue           # Login/registration form and validation
+│  ├─ AdminConsole.vue        # Admin console shell with users / data sources / models / rules tabs
 │  ├─ AdminPanel.vue          # Admin user pagination, approval and enable/disable controls
 │  ├─ DataSourcePanel.vue     # Admin data-source CRUD and per-user authorization dialog
+│  ├─ ModelPanel.vue          # Admin model list, CRUD and protocol/sampling-parameter editor
 │  ├─ RulePanel.vue           # Rule list, filters, editor and input-field maintenance
 │  ├─ ChatMessage.vue         # One answer, Markdown, charts, table, template and report cards
 │  ├─ ChartPanel.vue          # Converts ChartSpec entries into ECharts options
@@ -131,7 +159,7 @@ src/
    └─ pdf.js                  # On-demand PDF export of the answer and charts
 ```
 
-The app is a single-page application without a client-side router. `App.vue` switches between the chat workspace, user management, data-source management, and the rules page.
+The app is a single-page application without a client-side router. `App.vue` switches between the chat workspace, the admin console (users / data sources / models / rules tabs), and the rules page.
 
 ## Authentication and session handling
 
@@ -149,9 +177,9 @@ The request helper also handles timeouts and network failures with user-facing `
 
 ## Admin entries
 
-When `GET /api/auth/me` returns `user.role === "ADMIN"`, the header exposes separate entries for user management and data-source management. Regular users do not render these entries, but the backend `AdminService` always enforces the `ADMIN` role; hiding a button is not the security boundary.
+When `GET /api/auth/me` returns `user.role === "ADMIN"`, the header exposes a single **Admin console** entry. Regular users do not render it (they can only open the read-only rules tab), but the backend `AdminService`, `ModelConfigService`, and `StatRuleService` always enforce the `ADMIN` role; hiding a button is not the security boundary.
 
-User management, data-source management, and the rules page are mutually exclusive top-level views. Opening one returns to the chat workspace when it is closed. The "clear conversation" action is hidden while an admin page is open.
+`AdminConsole.vue` renders the console as tabs: users, data sources, models, and statistical rules. Clicking the header button again returns to the chat workspace. The "clear conversation" action is hidden while the console is open.
 
 ### User management
 
@@ -163,7 +191,7 @@ User management, data-source management, and the rules page are mutually exclusi
 
 ### Data-source management
 
-`DataSourcePanel.vue` is separate from user management and uses the same admin API module:
+`DataSourcePanel.vue` renders the data-sources tab and uses the same admin API module:
 
 - `GET /api/admin/datasources?page=1&size=10` lists global data sources with pagination, keyword filtering, enabled-state filtering, and assigned-user counts.
 - `POST /api/admin/datasources` creates a data source.
@@ -173,6 +201,20 @@ User management, data-source management, and the rules page are mutually exclusi
 - `PUT /api/admin/datasources/{id}/users` replaces the authorization list with the submitted `userIds`.
 
 The list never returns stored passwords; it exposes only whether a password is configured. New passwords are encrypted by the backend with AES-GCM before they are stored.
+
+### Model management
+
+`ModelPanel.vue` maintains the models stored in the `llm_model` table:
+
+- `GET /api/admin/models` lists every model, including disabled ones, with the global default first. The payload reports only `apiKeyConfigured`, never the key itself.
+- `POST /api/admin/models` creates a model; the first model automatically becomes the global default.
+- `PUT /api/admin/models/{id}` updates a model. An empty `apiKey` keeps the stored key; an empty `topP` (0.01-1 when provided) stops the parameter from being sent to the provider.
+- `DELETE /api/admin/models/{id}` deletes the model and clears the preferences that referenced it.
+- The dialog covers model key, display name, provider (OpenAI-compatible or Ollama), base URL, chat and reasoning model names, API key, temperature, topP, max tokens, timeout, reasoning effort, thinking type, logging flags, enabled state, and the global-default flag.
+
+### Model selection
+
+After sign-in, `App.vue` loads `GET /api/models` and marks the effective model in the sidebar picker. Selecting another entry calls `PUT /api/models/preference`; on success the returned list refreshes the selection and `GET /api/models/context?feature=...` refreshes the current feature's character limit (the data Q&A context card and the report usage hint update immediately). A failure rolls back to the previous value. The choice is per user: without a preference the global default applies, and a preference pointing to a disabled or deleted model falls back automatically. When the list is empty the UI asks the user to contact an administrator and add a model under **Admin console → Models**.
 
 ## Chat and streaming
 
@@ -209,7 +251,7 @@ The client handles stream interruption, timeout, non-2xx responses, and missing 
 ### History
 
 - `GET /api/history/conversations?limit=50&feature=DATA_QA` loads the current user's recent conversations for the active feature (`DATA_QA` or `REPORT`). Data Q&A and report conversations never appear in the same list.
-- `GET /api/history/conversations/{id}` loads the complete conversation, including user messages, structured assistant responses, and `featureType`. Report conversations also return `template`, `inputChars`, and `inputLimit`.
+- `GET /api/history/conversations/{id}` loads the complete conversation, including user messages, structured assistant responses, `featureType`, `contextSummary`, `inputChars`, `inputLimit`, and `warnRatio`. Report conversations also return `template`. When a rollover conversation has no messages yet, `contextSummary` is shown as a local notice.
 - `DELETE /api/history/conversations/{id}` deletes the conversation and its messages. Deleting a report conversation also removes its template record and template file on the backend.
 - Selecting a history item restores Markdown, table, charts, SQL, and report/template cards, and sets the active conversation ID for the corresponding feature.
 - The history list is refreshed after each completed answer or report. If the previously active conversation no longer exists, it is removed from the list and the chat area is reset.
@@ -243,13 +285,23 @@ Switching the header to **Intelligent report** uses a separate conversation ID (
 3. On success the app silently restores the conversation from the server, so the message area shows the “template imported” message plus a template download card, and the sidebar shows the template name, sheet summary, and context usage.
 4. Describe the requirement and click **Send**. The app calls `POST /api/report/chat` with `conversationId`, `templateId`, `question`, `database`, and `ruleIds`. `ruleIds` is sent only when a data source is explicitly selected.
 5. Report generation reuses the `sending` state: the input, send button, rule picker, and template upload are disabled, and the placeholder message says the model is parsing the template and filling Excel.
-6. The response has the same shape as the chat `done` event plus `template`, `promptChars`, `inputChars`, and `inputLimit`. Report and template downloads fetch a Blob with the bearer token before saving.
+6. The response has the same shape as the chat `done` event plus `template`, `promptChars`, `inputChars`, `inputLimit`, and `warnRatio`. Report and template downloads fetch a Blob with the bearer token before saving.
 7. Continue sending adjustments after a report is generated (change dimensions, add or remove columns, adjust the calculation rules). Each turn produces a new Excel file, and unchanged parts usually keep their SQL aliases and cell coordinates.
-8. When the backend returns `400 / INPUT_LIMIT`, the page explains that the conversation reached the model input budget and guides the user to upload a new template in a new conversation.
+8. When cumulative input reaches `warnRatio` (75% by default), the app asks whether to create a rollover conversation. On approval it calls `POST /api/conversations/rollover`; the new conversation reuses the same template, data source, and rules and shows the previous summary.
+9. When the backend returns `400 / INPUT_LIMIT`, the app offers the same rollover flow; cancelling leaves a hint that a new conversation is required.
+
+### Context rollover
+
+- `inputChars`, `inputLimit`, and `warnRatio` are stored per feature after every completed turn. Data Q&A shows a **current conversation context** progress card above the composer and the cumulative input characters in each answer's meta line; reports show the usage in the template panel and alert. The UI highlights it near the threshold.
+- The limit is the selected model's `context_window_chars` (maintained by an administrator under **Models**). Without a model value, report conversations prefer `agent.report.max-conversation-chars`, while data Q&A falls back to `agent.context.max-conversation-chars`.
+- The confirmation is shown once per conversation. Choosing **Continue this conversation** suppresses further prompts for that conversation. On approval the app immediately shows a full-screen loading overlay (summary generation can take a while) and disables the composer, model picker, and template upload.
+- On approval the app calls `POST /api/conversations/rollover` with `conversationId`, `featureType`, `database`, and `ruleIds`, then adopts the returned ID, resets `inputChars` to 0, keeps the returned data source/rules, updates the report template, and displays the summary.
+- **Automatic resubmit**: after the new conversation is ready, the app automatically sends the text the user had entered before the prompt. For a report rejected by the cumulative `INPUT_LIMIT`, the rejected question is kept and submitted again in the new conversation, so the user does not retype it. A per-turn prompt that is too large is not rolled over; the text stays in the composer for the user to shorten.
+- Report rollover copies the same Excel template into the new conversation (an independent template row and file), so the user does not upload it again.
 
 ### Template panel
 
-- Shows the template bound to the current conversation, its sheet summary, and `context usage x / y characters`.
+- Shows the template bound to the current conversation, its sheet summary, and `context usage x / y (percentage)`. The limit comes from the selected model's `context_window_chars`.
 - Supports downloading the current template and lists the user's previously imported templates (`GET /api/report/templates`).
 - One template per conversation: the “change template” action always starts a new conversation and keeps the old one in history.
 
@@ -342,8 +394,8 @@ npm run build
 Then perform a browser smoke test with a running backend:
 
 1. Sign in as an administrator.
-2. Open user management and data-source management and confirm they render as separate views.
-3. Create or edit a data source, open the authorization dialog, and save a user list.
+2. Open the admin console and confirm the users, data sources, models, and rules tabs render correctly.
+3. Create a data source, open the authorization dialog, and save a user list; in the models tab create a model and mark it as the global default.
 4. Select a specific data source, confirm its rules load and are selected by default, then ask a question.
 5. Confirm streamed reasoning and answer text, table rendering, SQL visibility, chart rendering, history restore, and PDF export.
 6. Sign in as a regular user and confirm admin entries are absent while authorized data sources and rules remain available.

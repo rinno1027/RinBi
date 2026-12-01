@@ -45,6 +45,16 @@ public class ConversationDetail {
      */
     private Integer inputLimit;
 
+    /**
+     * 会话输入达到该比例时提示新建会话（agent.context.warn-ratio）。
+     */
+    private Double warnRatio;
+
+    /**
+     * 上一会话摘要；新建会话时写入，前端可展示为提示。
+     */
+    private String contextSummary;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

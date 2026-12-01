@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
     display_name  VARCHAR(128) NOT NULL,
     role          VARCHAR(32)  NOT NULL DEFAULT 'USER',
     status        TINYINT      NOT NULL DEFAULT 1,
+    llm_model_id  BIGINT                DEFAULT NULL,
     created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
@@ -110,6 +111,7 @@ CREATE TABLE IF NOT EXISTS chat_conversation (
     feature_type    VARCHAR(16)  NOT NULL DEFAULT 'DATA_QA',
     datasource_key  VARCHAR(64)           DEFAULT NULL,
     input_chars     BIGINT       NOT NULL DEFAULT 0,
+    context_summary CLOB                  DEFAULT NULL,
     created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
@@ -172,4 +174,38 @@ CREATE TABLE IF NOT EXISTS report_template (
 );
 
 CREATE INDEX IF NOT EXISTS idx_report_template_user ON report_template (user_id, created_at);
+
+-- 大模型配置：地址、模型名与 API Key 保存在元数据库，不再写入 application*.yml。
+CREATE TABLE IF NOT EXISTS llm_model (
+    id                   BIGINT       NOT NULL AUTO_INCREMENT,
+    model_key            VARCHAR(64)  NOT NULL,
+    name                 VARCHAR(128) NOT NULL,
+    provider             VARCHAR(32)  NOT NULL DEFAULT 'openai-compatible',
+    base_url             VARCHAR(512) NOT NULL,
+    model_name           VARCHAR(128) NOT NULL,
+    reasoning_model_name VARCHAR(128)          DEFAULT NULL,
+    api_key              VARCHAR(512)          DEFAULT NULL,
+    temperature          DOUBLE                DEFAULT NULL,
+    top_p                DOUBLE                DEFAULT NULL,
+    max_tokens           INT                   DEFAULT NULL,
+    context_window_chars INT                   DEFAULT NULL,
+    timeout_seconds      INT                   DEFAULT NULL,
+    max_connections      INT                   DEFAULT NULL,
+    max_connections_per_route INT              DEFAULT NULL,
+    connection_request_timeout_seconds INT     DEFAULT NULL,
+    idle_timeout_seconds INT                   DEFAULT NULL,
+    connection_ttl_seconds INT                 DEFAULT NULL,
+    connect_timeout_seconds INT                DEFAULT NULL,
+    reasoning_effort     VARCHAR(16)           DEFAULT NULL,
+    thinking_type        VARCHAR(16)           DEFAULT NULL,
+    return_thinking      TINYINT      NOT NULL DEFAULT 1,
+    log_requests         TINYINT      NOT NULL DEFAULT 0,
+    log_responses        TINYINT      NOT NULL DEFAULT 0,
+    default_model        TINYINT      NOT NULL DEFAULT 0,
+    enabled              TINYINT      NOT NULL DEFAULT 1,
+    created_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_llm_model_key UNIQUE (model_key)
+);
 

@@ -67,36 +67,12 @@ logging:
 # 所有敏感信息建议通过环境变量注入，不要把生产密码提交到仓库
 # ============================================================
 agent:
-  llm:
-    # 目前使用 OpenAI 兼容协议，可对接 DeepSeek / Qwen / OpenAI 等
-    provider: openai-compatible
-    base-url: ${LLM_BASE_URL:https://api.deepseek.com}
-    api-key: ${LLM_API_KEY:}
-    model-name: ${LLM_MODEL_NAME:deepseek-flash}
-    # 结果整理阶段使用的模型，思考过程会通过 reasoning 事件流式下发；
-    # 留空时回退到 model-name。新版本 DeepSeek 可直接使用 deepseek-flash，
-    # 思考模式由下方的 thinking-type 控制
-    reasoning-model-name: ${LLM_REASONING_MODEL_NAME:deepseek-flash}
-    # 推理强度（DeepSeek: low / high / max），仅对支持 reasoning_effort 的模型生效；
-    # 留空则不下发该参数，由服务端默认值决定。
-    reasoning-effort: ${LLM_REASONING_EFFORT:}
-    # 思考模式开关：写入请求体 thinking.type，DeepSeek 支持 enabled / disabled。
-    # 注意：LangChain4j 的 return-thinking 只负责解析响应中的 reasoning_content，不会下发请求参数，
-    # 因此开启思考模式必须依赖本配置。留空则不发送该字段；非 DeepSeek 服务请留空，避免未知参数报错。
-    thinking-type: ${LLM_THINKING_TYPE:enabled}
-    temperature: 0.2
-    max-tokens: 8000
-    timeout-seconds: 300
-    max-retries: 2
-    log-requests: true
-    log-responses: false
-    return-thinking: true
-    # 本地 Ollama 模型（仅在需要流式本地模型时使用）
-    ollama:
-      enabled: false
-      base-url: ${OLLAMA_BASE_URL:}
-      model-name: ${OLLAMA_MODEL_NAME:}
-
+  # ============================================================
+  # 大模型配置（服务地址 / 模型名 / API Key）已迁移到元数据库 llm_model 表，
+  # 由管理员在「管理控制台 → 模型配置」中维护；不再写入 application*.yml。
+  # 首次启动时该表为空，请先用管理员账号登录并新增一个模型，
+  # 否则问答与智能报表会提示「未配置可用的大模型」。
+  # ============================================================
   sql:
     # 单次查询结果允许返回的最大字符数（硬性限制）
     max-result-chars: 30000
@@ -127,6 +103,19 @@ agent:
     ttl-minutes: 60
     # 每轮对话中回答能保留的最大字符数，超过部分用...代替
     max-stored-answer-chars: 4000
+
+  # ============================================================
+  # 上下文窗口：达到比例时提示用户新建会话，并把上一会话摘要带入新会话
+  # ============================================================
+  context:
+    # 会话累计输入达到该比例（0~1）时前端弹框提示，默认 0.75
+    warn-ratio: 0.75
+    # 全局回退的会话累计输入预算：模型 context_window_chars 优先，报表会话优先 report.max-conversation-chars
+    max-conversation-chars: 120000
+    # 跨会话摘要最大字符数
+    summary-max-chars: 1000
+    # 生成摘要时最多读取的历史对话字符数
+    summary-source-chars: 12000
 
   web:
     allowed-origins:
@@ -186,7 +175,7 @@ agent:
     # 单轮报表提示词（模板结构 + 表结构 + 历史 + 本轮需求）的最大字符数，
     # 超过后提示用户精简需求或新建会话；可按模型上下文窗口调整
     max-prompt-chars: 30000
-    # 同一报表会话累计可用的输入字符预算，超出后必须新建会话并重新上传模板
+    # 同一报表会话累计可用的输入字符预算；模型配置 context_window_chars 时以模型级为准
     max-conversation-chars: 120000
     # 生成报表时最多带上的历史问答轮数，避免多轮调整时上下文无限增长
     history-exchanges: 4

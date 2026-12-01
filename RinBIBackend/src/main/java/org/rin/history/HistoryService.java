@@ -12,6 +12,9 @@ import org.rin.history.entity.ChatConversation;
 import org.rin.history.entity.ChatMessageEntity;
 import org.rin.history.mapper.ChatConversationMapper;
 import org.rin.history.mapper.ChatMessageMapper;
+import org.rin.model.ModelConfigService;
+import org.rin.model.ModelContext;
+import org.rin.model.ModelRuntime;
 import org.rin.report.ReportTemplateStore;
 import org.rin.report.dto.ReportTemplateInfo;
 import org.rin.report.entity.ReportTemplateEntity;
@@ -60,6 +63,9 @@ public class HistoryService {
 
     @Autowired
     private ReportTemplateStore templateStore;
+
+    @Autowired
+    private ModelConfigService modelConfigService;
 
     @Autowired
     private AgentProperties properties;
@@ -185,7 +191,9 @@ public class HistoryService {
                 .datasourceKey(conversation.getDatasourceKey())
                 .template(toTemplateInfo(template))
                 .inputChars(conversation.getInputChars() == null ? 0L : conversation.getInputChars())
-                .inputLimit(maxConversationChars())
+                .inputLimit(contextChars(userId, conversation.getFeatureType()))
+                .warnRatio(warnRatio())
+                .contextSummary(conversation.getContextSummary())
                 .createdAt(conversation.getCreatedAt())
                 .updatedAt(conversation.getUpdatedAt())
                 .messages(items)
@@ -235,11 +243,87 @@ public class HistoryService {
     }
 
     /**
-     * 报表会话累计输入字符上限，与 agent.report.max-conversation-chars 保持一致。
+     * 数据问答会话的输入预算（保留无功能参数的默认入口）。
      */
-    public int maxConversationChars() {
-        Integer configured = properties.getReport().getMaxConversationChars();
-        return configured == null || configured <= 0 ? 120_000 : configured;
+    public int contextChars(Long userId) {
+        return contextChars(userId, FEATURE_DATA_QA);
+    }
+
+    /**
+     * 当前用户会话的输入预算，按以下顺序解析：
+     * <ol>
+     *   <li>当前所选模型的 {@code context_window_chars}（不同模型窗口不同）；</li>
+     *   <li>报表会话优先 {@code agent.report.max-conversation-chars}；</li>
+     *   <li>{@code agent.context.max-conversation-chars} 全局回退；</li>
+     *   <li>最终回退 120000。</li>
+     * </ol>
+     */
+    public int contextChars(Long userId, String featureType) {
+        ModelRuntime runtime = ModelContext.currentOrNull();
+        if (runtime == null && userId != null) {
+            try {
+                runtime = modelConfigService.resolveForUser(userId);
+            } catch (RuntimeException e) {
+                log.debug("解析用户模型失败，使用全局上下文上限: {}", e.getMessage());
+            }
+        }
+        if (runtime != null && runtime.getContextWindowChars() != null
+                && runtime.getContextWindowChars() > 0) {
+            return runtime.getContextWindowChars();
+        }
+        if (FEATURE_REPORT.equals(normalizeFeature(featureType))) {
+            Integer reportLimit = properties.getReport().getMaxConversationChars();
+            if (reportLimit != null && reportLimit > 0) {
+                return reportLimit;
+            }
+        }
+        Integer contextLimit = properties.getContext().getMaxConversationChars();
+        if (contextLimit != null && contextLimit > 0) {
+            return contextLimit;
+        }
+        Integer reportLimit = properties.getReport().getMaxConversationChars();
+        return reportLimit == null || reportLimit <= 0 ? 120_000 : reportLimit;
+    }
+
+    /**
+     * 会话输入达到该比例时前端提示新建会话，取值 (0, 1)，默认 0.75。
+     */
+    public double warnRatio() {
+        Double configured = properties.getContext().getWarnRatio();
+        double ratio = configured == null ? 0.75D : configured;
+        if (ratio <= 0D) {
+            return 0.75D;
+        }
+        return Math.min(ratio, 0.99D);
+    }
+
+    /**
+     * 读取会话的上一会话摘要；不存在时返回 null。
+     */
+    public String contextSummary(Long userId, String conversationId) {
+        ChatConversation conversation = findConversation(userId, conversationId);
+        return conversation == null ? null : conversation.getContextSummary();
+    }
+
+    /**
+     * 新建续接会话：摘要直接写入 context_summary，输入预算从 0 开始。
+     */
+    public ChatConversation createRolloverConversation(Long userId, String conversationId,
+                                                       String featureType, String datasourceKey,
+                                                       String title, String contextSummary) {
+        LocalDateTime now = LocalDateTime.now();
+        ChatConversation conversation = new ChatConversation();
+        conversation.setUserId(userId);
+        conversation.setConversationId(conversationId);
+        conversation.setTitle(truncate(StringUtils.hasText(title) ? title.trim() : "续接会话"));
+        conversation.setFeatureType(normalizeFeature(featureType));
+        conversation.setDatasourceKey(datasourceKey);
+        conversation.setInputChars(0L);
+        conversation.setContextSummary(contextSummary);
+        conversation.setCreatedAt(now);
+        conversation.setUpdatedAt(now);
+        conversationMapper.insert(conversation);
+        return conversation;
     }
 
     private ReportTemplateInfo toTemplateInfo(ReportTemplateEntity entity) {

@@ -34,9 +34,14 @@ public class ChatConversation {
     private String datasourceKey;
 
     /**
-     * 智能报表会话累计占用的模型输入字符数，用于多轮调整时的输入上限控制。
+     * 会话累计占用的模型输入字符数，用于上下文上限与新建会话提示。
      */
     private Long inputChars;
+
+    /**
+     * 上一会话摘要：新建会话时由 rollover 接口写入，并注入后续模型提示词。
+     */
+    private String contextSummary;
 
     private LocalDateTime createdAt;
 

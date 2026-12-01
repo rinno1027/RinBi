@@ -188,6 +188,9 @@
               <span v-if="databaseLabel" class="meta-item">
                 数据源 <strong>{{ databaseLabel }}</strong>
               </span>
+              <span v-if="showInputMeta" class="meta-item">
+                上下文 <strong>{{ inputCharsText }}</strong>
+              </span>
               <span v-if="rowCount !== null" class="meta-item">
                 返回 <strong>{{ rowCount }}</strong> 行
               </span>
@@ -314,9 +317,39 @@ const reasonAlertType = computed(() => {
 const databaseLabel = computed(
   () => response.value.databaseName || response.value.database || ''
 )
+// 数据问答每轮都会返回 inputChars / inputLimit；报表消息同样可用，但报表侧栏已有独立展示。
+const inputChars = computed(() => {
+  const value = Number(response.value.inputChars)
+  return Number.isFinite(value) ? value : null
+})
+const inputLimit = computed(() => {
+  const value = Number(response.value.inputLimit)
+  return Number.isFinite(value) && value > 0 ? value : null
+})
+const inputPercent = computed(() => {
+  if (inputChars.value === null || inputLimit.value === null) {
+    return null
+  }
+  return Math.min(100, Math.round((inputChars.value / inputLimit.value) * 100))
+})
+const inputCharsText = computed(() => {
+  if (inputChars.value === null) {
+    return ''
+  }
+  const used = inputChars.value.toLocaleString('zh-CN')
+  if (inputLimit.value === null) {
+    return `${used} 字符`
+  }
+  return `${used} / ${inputLimit.value.toLocaleString('zh-CN')} 字符（${inputPercent.value}%）`
+})
+// 报表消息的模板/文件卡片旁已有上下文展示，这里只给数据问答补输入字符数。
+const showInputMeta = computed(
+  () => inputChars.value !== null && !template.value && !report.value
+)
 const hasMeta = computed(
   () =>
     Boolean(databaseLabel.value) ||
+    showInputMeta.value ||
     rowCount.value !== null ||
     Boolean(response.value.truncated) ||
     (response.value.elapsedMs !== null && response.value.elapsedMs !== undefined)

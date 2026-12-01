@@ -260,7 +260,7 @@ export function uploadReportTemplate({ file, conversationId } = {}) {
  * 在智能报表会话中生成或调整报表：复用会话绑定的模板，按本轮需求重新规划取数逻辑。
  *
  * 当后端返回 code=INPUT_LIMIT 时，表示该会话累计输入已达模型上限，
- * 需要新建会话并重新上传模板。
+ * 需要创建续接会话（自动复用模板并带入摘要）。
  *
  * @param {object} options
  * @param {string} options.conversationId 报表会话 id（必填）

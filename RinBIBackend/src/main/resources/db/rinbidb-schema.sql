@@ -173,7 +173,8 @@ CREATE TABLE IF NOT EXISTS chat_conversation (
     title           VARCHAR(200) NOT NULL COMMENT '会话标题（首问摘要）',
     feature_type    VARCHAR(16)  NOT NULL DEFAULT 'DATA_QA' COMMENT '功能类型：DATA_QA 数据问答 / REPORT 智能报表',
     datasource_key  VARCHAR(64)           DEFAULT NULL COMMENT '最近使用的数据源 key',
-    input_chars     BIGINT       NOT NULL DEFAULT 0 COMMENT '智能报表会话累计占用的模型输入字符数',
+    input_chars     BIGINT       NOT NULL DEFAULT 0 COMMENT '会话累计占用的模型输入字符数',
+    context_summary LONGTEXT              DEFAULT NULL COMMENT '上一会话摘要，新建会话时带入模型上下文',
     created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
@@ -226,6 +227,21 @@ SET @add_conversation_input_chars_sql = IF(@has_conversation_input_chars = 0,
     'ALTER TABLE chat_conversation ADD COLUMN input_chars BIGINT NOT NULL DEFAULT 0 COMMENT ''智能报表会话累计占用的模型输入字符数'' AFTER datasource_key',
     'SELECT 1');
 PREPARE conversation_ddl_stmt FROM @add_conversation_input_chars_sql;
+EXECUTE conversation_ddl_stmt;
+DEALLOCATE PREPARE conversation_ddl_stmt;
+
+-- 兼容旧库：跨会话摘要，新建会话时带入模型上下文
+SET @has_conversation_context_summary = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'chat_conversation'
+      AND COLUMN_NAME = 'context_summary'
+);
+SET @add_conversation_context_summary_sql = IF(@has_conversation_context_summary = 0,
+    'ALTER TABLE chat_conversation ADD COLUMN context_summary LONGTEXT DEFAULT NULL COMMENT ''上一会话摘要，新建会话时带入模型上下文'' AFTER input_chars',
+    'SELECT 1');
+PREPARE conversation_ddl_stmt FROM @add_conversation_context_summary_sql;
 EXECUTE conversation_ddl_stmt;
 DEALLOCATE PREPARE conversation_ddl_stmt;
 
@@ -313,4 +329,162 @@ CREATE TABLE IF NOT EXISTS report_template (
     CONSTRAINT fk_report_template_user FOREIGN KEY (user_id)
         REFERENCES sys_user (id) ON DELETE CASCADE
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '智能报表导入模板';
+
+
+-- ============================================================
+-- 大模型配置：服务地址、模型名与 API Key 由管理员维护并保存在元数据库，
+-- 不再写入 application*.yml；api_key 使用 AES-GCM 加密存储。
+-- 每个用户通过 sys_user.llm_model_id 选择模型，为空时使用全局默认模型，
+-- 因此这里不使用外键，删除模型时由业务代码把用户偏好置空。
+-- ============================================================
+CREATE TABLE IF NOT EXISTS llm_model (
+    id                   BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    model_key            VARCHAR(64)  NOT NULL COMMENT '模型标识，全局唯一',
+    name                 VARCHAR(128) NOT NULL COMMENT '显示名称',
+    provider             VARCHAR(32)  NOT NULL DEFAULT 'openai-compatible' COMMENT '协议：openai-compatible / ollama',
+    base_url             VARCHAR(512) NOT NULL COMMENT '服务根地址',
+    model_name           VARCHAR(128) NOT NULL COMMENT '普通对话模型名',
+    reasoning_model_name VARCHAR(128)          DEFAULT NULL COMMENT '结果整理（推理）模型名，留空回退 model_name',
+    api_key              VARCHAR(512)          DEFAULT NULL COMMENT 'API Key（AES-GCM 加密存储）',
+    temperature          DOUBLE                DEFAULT NULL COMMENT '采样温度，留空使用服务端默认',
+    top_p                DOUBLE                DEFAULT NULL COMMENT 'nucleus 采样 top_p（0.01-1.0），留空不下发',
+    max_tokens           INT                   DEFAULT NULL COMMENT '单次回答最大 token 数',
+    context_window_chars INT                   DEFAULT NULL COMMENT '模型上下文输入上限（字符），留空回退全局配置',
+    timeout_seconds      INT                   DEFAULT NULL COMMENT '请求超时（秒）',
+    max_connections      INT                   DEFAULT NULL COMMENT 'Apache 连接池最大连接数',
+    max_connections_per_route INT              DEFAULT NULL COMMENT '单路由最大连接数',
+    connection_request_timeout_seconds INT     DEFAULT NULL COMMENT '从连接池获取连接的超时（秒）',
+    idle_timeout_seconds INT                   DEFAULT NULL COMMENT '空闲连接回收时间（秒）',
+    connection_ttl_seconds INT                 DEFAULT NULL COMMENT '连接存活时间（秒）',
+    connect_timeout_seconds INT                DEFAULT NULL COMMENT '建立 TCP 连接超时（秒）',
+    reasoning_effort     VARCHAR(16)           DEFAULT NULL COMMENT '推理强度，留空不下发',
+    thinking_type        VARCHAR(16)           DEFAULT NULL COMMENT '思考模式开关，留空不下发',
+    return_thinking      TINYINT      NOT NULL DEFAULT 1 COMMENT '是否解析并回传思考过程',
+    log_requests         TINYINT      NOT NULL DEFAULT 0 COMMENT '是否打印请求日志',
+    log_responses        TINYINT      NOT NULL DEFAULT 0 COMMENT '是否打印响应日志',
+    default_model        TINYINT      NOT NULL DEFAULT 0 COMMENT '是否全局默认模型',
+    enabled              TINYINT      NOT NULL DEFAULT 1 COMMENT '1 启用，0 停用',
+    created_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_llm_model_key (model_key)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '大模型配置';
+
+-- 兼容旧库：用户偏好的模型 ID，为空表示跟随全局默认模型。
+SET @has_user_llm_model_id = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'sys_user'
+      AND COLUMN_NAME = 'llm_model_id'
+);
+SET @add_user_llm_model_id_sql = IF(@has_user_llm_model_id = 0,
+    'ALTER TABLE sys_user ADD COLUMN llm_model_id BIGINT DEFAULT NULL COMMENT ''用户选择的模型 llm_model.id'' AFTER status',
+    'SELECT 1');
+PREPARE user_ddl_stmt FROM @add_user_llm_model_id_sql;
+EXECUTE user_ddl_stmt;
+DEALLOCATE PREPARE user_ddl_stmt;
+
+
+-- 兼容旧库：模型级 Apache HttpClient 连接池参数。
+SET @has_llm_max_connections = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'llm_model'
+      AND COLUMN_NAME = 'max_connections'
+);
+SET @add_llm_max_connections_sql = IF(@has_llm_max_connections = 0,
+    'ALTER TABLE llm_model ADD COLUMN max_connections INT DEFAULT NULL COMMENT ''连接池最大连接数'' AFTER timeout_seconds',
+    'SELECT 1');
+PREPARE llm_ddl_stmt FROM @add_llm_max_connections_sql;
+EXECUTE llm_ddl_stmt;
+DEALLOCATE PREPARE llm_ddl_stmt;
+
+SET @has_llm_max_connections_per_route = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'llm_model'
+      AND COLUMN_NAME = 'max_connections_per_route'
+);
+SET @add_llm_max_connections_per_route_sql = IF(@has_llm_max_connections_per_route = 0,
+    'ALTER TABLE llm_model ADD COLUMN max_connections_per_route INT DEFAULT NULL COMMENT ''单路由最大连接数'' AFTER max_connections',
+    'SELECT 1');
+PREPARE llm_ddl_stmt FROM @add_llm_max_connections_per_route_sql;
+EXECUTE llm_ddl_stmt;
+DEALLOCATE PREPARE llm_ddl_stmt;
+
+SET @has_llm_connection_request_timeout = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'llm_model'
+      AND COLUMN_NAME = 'connection_request_timeout_seconds'
+);
+SET @add_llm_connection_request_timeout_sql = IF(@has_llm_connection_request_timeout = 0,
+    'ALTER TABLE llm_model ADD COLUMN connection_request_timeout_seconds INT DEFAULT NULL COMMENT ''获取连接超时（秒）'' AFTER max_connections_per_route',
+    'SELECT 1');
+PREPARE llm_ddl_stmt FROM @add_llm_connection_request_timeout_sql;
+EXECUTE llm_ddl_stmt;
+DEALLOCATE PREPARE llm_ddl_stmt;
+
+
+SET @has_llm_idle_timeout = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'llm_model'
+      AND COLUMN_NAME = 'idle_timeout_seconds'
+);
+SET @add_llm_idle_timeout_sql = IF(@has_llm_idle_timeout = 0,
+    'ALTER TABLE llm_model ADD COLUMN idle_timeout_seconds INT DEFAULT NULL COMMENT ''空闲连接回收时间（秒）'' AFTER connection_request_timeout_seconds',
+    'SELECT 1');
+PREPARE llm_ddl_stmt FROM @add_llm_idle_timeout_sql;
+EXECUTE llm_ddl_stmt;
+DEALLOCATE PREPARE llm_ddl_stmt;
+
+SET @has_llm_connection_ttl = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'llm_model'
+      AND COLUMN_NAME = 'connection_ttl_seconds'
+);
+SET @add_llm_connection_ttl_sql = IF(@has_llm_connection_ttl = 0,
+    'ALTER TABLE llm_model ADD COLUMN connection_ttl_seconds INT DEFAULT NULL COMMENT ''连接存活时间（秒）'' AFTER idle_timeout_seconds',
+    'SELECT 1');
+PREPARE llm_ddl_stmt FROM @add_llm_connection_ttl_sql;
+EXECUTE llm_ddl_stmt;
+DEALLOCATE PREPARE llm_ddl_stmt;
+
+SET @has_llm_connect_timeout = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'llm_model'
+      AND COLUMN_NAME = 'connect_timeout_seconds'
+);
+SET @add_llm_connect_timeout_sql = IF(@has_llm_connect_timeout = 0,
+    'ALTER TABLE llm_model ADD COLUMN connect_timeout_seconds INT DEFAULT NULL COMMENT ''建立连接超时（秒）'' AFTER connection_ttl_seconds',
+    'SELECT 1');
+PREPARE llm_ddl_stmt FROM @add_llm_connect_timeout_sql;
+EXECUTE llm_ddl_stmt;
+DEALLOCATE PREPARE llm_ddl_stmt;
+
+
+-- 兼容旧库：模型上下文输入上限（字符）
+SET @has_llm_context_window_chars = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'llm_model'
+      AND COLUMN_NAME = 'context_window_chars'
+);
+SET @add_llm_context_window_chars_sql = IF(@has_llm_context_window_chars = 0,
+    'ALTER TABLE llm_model ADD COLUMN context_window_chars INT DEFAULT NULL COMMENT ''模型上下文输入上限（字符），留空回退全局配置'' AFTER max_tokens',
+    'SELECT 1');
+PREPARE llm_ddl_stmt FROM @add_llm_context_window_chars_sql;
+EXECUTE llm_ddl_stmt;
+DEALLOCATE PREPARE llm_ddl_stmt;
 

@@ -81,14 +81,19 @@ public class ChatResponse {
     private Integer promptLimit;
 
     /**
-     * 报表会话累计占用的输入字符数（本轮之后）。
+     * 会话累计占用的输入字符数（本轮之后）。
      */
     private Long inputChars;
 
     /**
-     * 报表会话累计输入字符上限。
+     * 会话累计输入字符上限。
      */
     private Integer inputLimit;
+
+    /**
+     * 会话输入达到该比例时提示新建会话（agent.context.warn-ratio）。
+     */
+    private Double warnRatio;
 
     private Integer rowCount;
 

@@ -86,6 +86,28 @@ public class ReportTemplateStore {
         return templateMapper.selectByConversation(userId, conversationId);
     }
 
+    /**
+     * 把源会话的模板复制到新会话：复制物理文件并插入新的模板记录。
+     *
+     * <p>用于上下文达到上限后新建报表会话；新会话与原会话各自持有独立文件，
+     * 删除其中一个会话不会影响另一个。</p>
+     */
+    public ReportTemplateEntity copyToConversation(Long userId, String sourceConversationId,
+                                                   String targetConversationId) {
+        ReportTemplateEntity source = findByConversation(userId, sourceConversationId);
+        if (source == null) {
+            return null;
+        }
+        byte[] content = read(source);
+        ReportTemplateEntity copy = new ReportTemplateEntity();
+        copy.setUserId(userId);
+        copy.setConversationId(targetConversationId);
+        copy.setTemplateName(source.getTemplateName());
+        copy.setSheetSummary(source.getSheetSummary());
+        copy.setPlanJson(source.getPlanJson());
+        return save(copy, content);
+    }
+
     public ReportTemplateEntity findById(Long userId, Long templateId) {
         if (userId == null || templateId == null) {
             return null;

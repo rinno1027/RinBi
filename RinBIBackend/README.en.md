@@ -1,15 +1,33 @@
 # RinBI Backend
 
+**v2.1** · Configurable models, context rollover, and a read-only natural-language analytics service
+
 **English** | [Project README (Chinese)](../README.md)
 
 RinBI Backend is the Spring Boot service behind the RinBI natural-language data assistant. It accepts a user question, inspects authorized database schemas, asks an OpenAI-compatible model to produce a query plan, validates the generated SQL as read-only, executes it with strict resource limits, and returns a Markdown answer plus a structured table and optional chart specifications.
+
+v2.1 focuses on **efficiency, reliability, and security**:
+
+- **Efficiency**: per-model configuration and context windows; a 75% warning with one-click rollover, compressed summary, and automatic resubmission so long conversations continue without retyping.
+- **Reliability**: conversation/template/report persistence, model and summary fallbacks, connection-pool versioning, retries, resource limits, and report validation.
+- **Security**: read-only SQL validation in two layers, PBKDF2 + AES-GCM, per-user data-source authorization, admin-only endpoints, and no execution of model-generated HTML/JS.
 
 RinBI is a **read-only analytics assistant**, not a general SQL execution service. Every generated statement must pass `SqlGuard`; DML, DDL, multiple statements, dangerous functions, and file-export constructs are rejected.
 
 The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/README.en.md).
 
+## v2.1 highlights
+
+| Capability | Details |
+| --- | --- |
+| **Per-model configuration** | Base URL, model names, encrypted API key, sampling parameters, and `context_window_chars` live in `llm_model` and are managed from the admin console. |
+| **Per-model context budget** | The conversation budget resolves from the selected model's `context_window_chars`, then the report-specific / global fallbacks. Switching models refreshes the limit immediately. |
+| **Context rollover** | At `agent.context.warn-ratio` (75% by default) a same-type conversation is created with a compressed summary, the same data source/rules, and a copy of the report template. The frontend shows a loading overlay and automatically resubmits the pending question. |
+| **Long-conversation continuity** | Model summaries fall back to a deterministic local summary; a rollover resets the input budget while keeping the full history. |
+
 ## Table of contents
 
+- [v2.1 highlights](#v21-highlights)
 - [Features](#features)
 - [Architecture](#architecture)
 - [Tech stack](#tech-stack)
@@ -31,26 +49,39 @@ The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/READ
 
 ## Features
 
-- Natural-language questions over multiple databases using LangChain4j and the OpenAI-compatible protocol.
-- Support for DeepSeek, OpenAI, Qwen, and compatible endpoints, plus optional local Ollama streaming models.
-- Self-service registration requests with administrator approval and enable/disable controls.
-- Opaque bearer tokens with configurable TTL and immediate session revocation when an account is disabled.
-- `PBKDF2-SHA256` password hashing and AES-256-GCM encryption for stored data-source passwords.
-- Globally managed data sources with per-user authorization.
-- Dynamic read-only Hikari connection pools rebuilt when a data-source configuration changes.
-- `JSqlParser` read-only validation followed by a second execution-layer safety check.
-- Limits on rows, result characters, SQL length, schema size, query timeout, and model input size.
-- Per-user and per-conversation memory with TTL, plus persistent conversation history.
+### Efficiency
+
+- Natural-language questions over multiple databases using LangChain4j and the OpenAI-compatible protocol; DeepSeek, OpenAI, Qwen, compatible endpoints, and optional local Ollama streaming models.
+- Model configuration in the metadata database (`llm_model`) and admin console: base URL, model names, AES-GCM-encrypted API key, temperature/topP/maxTokens, a per-model context input limit (`context_window_chars`), a global default model, and a per-user model selection.
+- Context management: the budget resolves from the selected model's `context_window_chars`, then the report-specific / global fallbacks. At `agent.context.warn-ratio` (75% by default) `POST /api/conversations/rollover` creates a new same-type conversation with a compressed summary, the same data source and rules, and (for reports) a copy of the same Excel template. The frontend shows a loading overlay and automatically resubmits the pending question.
 - Structured `{ columns, rows }` results alongside the Markdown answer.
 - Business display names derived from table/column comments, with stream-safe sanitization.
 - Up to four validated chart specifications per answer; chart data is reused from the result table.
 - Reusable statistical rules that constrain query planning for a specific data source.
 - Intelligent Excel reports: upload a template once per report conversation, then keep refining the report in natural language; every turn produces a new `.xlsx` file.
 - Data Q&A and intelligent reports are fully separated by `chat_conversation.feature_type` (`DATA_QA` / `REPORT`), with independent conversation IDs, history lists, and messages.
-- Uploaded templates are persisted on the server and can be re-downloaded by their owner; templates and generated files are always scoped to `user_id`.
-- Prompt-budget guards per turn (`agent.report.max-prompt-chars`) and per conversation (`agent.report.max-conversation-chars`); exceeding them returns `400 / INPUT_LIMIT`.
-- Idempotent bootstrap of a default administrator and an H2 demo database.
 - Server-Sent Events for reasoning and answer streaming.
+
+### Reliability
+
+- Globally managed data sources with per-user authorization.
+- Dynamic read-only Hikari connection pools rebuilt when a data-source configuration changes.
+- Per-user and per-conversation memory with TTL, plus persistent conversation history.
+- Prompt-budget guards per turn (`agent.report.max-prompt-chars`) and per conversation; exceeding them returns `400 / INPUT_LIMIT`.
+- Model resolution order (user preference, then global default, then first enabled) with automatic fallback for disabled/deleted models; summaries fall back to a deterministic local summary when the model fails.
+- Limits on rows, result characters, SQL length, schema size, query timeout, and model input size; transient database errors are retried.
+- Uploaded templates are persisted on the server and can be re-downloaded by their owner; templates and generated files are always scoped to `user_id`.
+- Report plans are re-validated (sheet, coordinates, column names, merged regions) before POI fills the template.
+- Idempotent bootstrap of a default administrator and an H2 demo database.
+
+### Security
+
+- Self-service registration requests with administrator approval and enable/disable controls.
+- Opaque bearer tokens with configurable TTL and immediate session revocation when an account is disabled.
+- `PBKDF2-SHA256` password hashing and AES-256-GCM encryption for stored data-source passwords and model API keys.
+- `JSqlParser` read-only validation followed by a second execution-layer safety check.
+- Admin-only admin APIs, per-user data-source/history isolation, and owner checks for templates/report files.
+- Charts use an allow-listed `ChartSpec`; model-generated HTML/JS is never executed, and request/response logging is off by default.
 
 ## Architecture
 
@@ -77,7 +108,7 @@ AgentService
   +- HistoryService -> chat_conversation / chat_message
 ```
 
-User accounts, data sources, grants, rules, and chat history are stored in the local MySQL `rinbidb` database and accessed through MyBatis-Plus. Query targets are separate business databases with dynamically created pools.
+User accounts, data sources, grants, rules, model configurations, and chat history are stored in the local MySQL `rinbidb` database and accessed through MyBatis-Plus. Query targets are separate business databases with dynamically created pools.
 
 ## Tech stack
 
@@ -100,7 +131,7 @@ User accounts, data sources, grants, rules, and chat history are stored in the l
 - JDK 21. Spring Boot 3.5.16 requires at least JDK 17, but this project targets Java 21.
 - Maven 3.6.3 or newer; Maven 3.9.x is recommended.
 - MySQL 8.0 for the metadata database.
-- Network access to an OpenAI-compatible LLM endpoint, or a local Ollama instance.
+- Network access to an OpenAI-compatible LLM endpoint, or a local Ollama instance. Model endpoints are configured in the admin console after the first start, not in YAML.
 - Node.js 14.16 or newer only if you also run the frontend from this repository.
 
 ## Quick start
@@ -113,12 +144,11 @@ The schema script at `src/main/resources/db/rinbidb-schema.sql` is idempotent an
 
 ### 2. Configure environment variables
 
-At minimum, provide an LLM API key and the metadata database credentials.
+Only the metadata database credentials are required. Model endpoints and API keys live in the `llm_model` table (encrypted at rest) and are maintained by an administrator in the admin console, not in `application*.yml`.
 
 Windows PowerShell:
 
 ```powershell
-$env:LLM_API_KEY = "replace-with-your-key"
 $env:RINBI_DB_USERNAME = "root"
 $env:RINBI_DB_PASSWORD = "replace-with-your-password"
 ```
@@ -126,12 +156,13 @@ $env:RINBI_DB_PASSWORD = "replace-with-your-password"
 Linux or macOS:
 
 ```bash
-export LLM_API_KEY="replace-with-your-key"
 export RINBI_DB_USERNAME="root"
 export RINBI_DB_PASSWORD="replace-with-your-password"
 ```
 
 Production deployments must also set a strong `RINBI_SECRET`, change the bootstrap administrator password, and disable or tightly control bootstrap initialization. Never commit real credentials.
+
+> With no model configured, chat and report endpoints fail with an explicit configuration error. Sign in as an administrator, open **Admin console → Models**, and create the first entry (for DeepSeek: base URL `https://api.deepseek.com`, model name `deepseek-chat`, plus the API key). The first model automatically becomes the global default and becomes selectable for every user.
 
 ### 3. Start the application
 
@@ -198,24 +229,16 @@ DevTools is excluded from the executable package and does not affect production.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `LLM_API_KEY` | none; set explicitly | Model API key. The development YAML may contain a fallback value; do not rely on it in production. |
-| `LLM_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible API base URL. |
-| `LLM_MODEL_NAME` | `deepseek-flash` | Planning and formatting model name. |
-| `LLM_REASONING_MODEL_NAME` | `deepseek-flash` | Model used for the answer-formatting phase; empty falls back to `LLM_MODEL_NAME`. |
-| `LLM_THINKING_TYPE` | `enabled` | Value written to the request field `thinking.type`. DeepSeek accepts `enabled` or `disabled`; leave empty for providers that reject the field. |
-| `LLM_REASONING_EFFORT` | empty | Value written to `reasoning_effort`; valid values depend on the provider. Empty means the field is not sent. |
-| `OLLAMA_BASE_URL` | empty | Ollama base URL; used only when `agent.llm.ollama.enabled=true`. |
-| `OLLAMA_MODEL_NAME` | empty | Ollama model name; used only when Ollama is enabled. |
 | `RINBI_DB_URL` | `jdbc:mysql://localhost:3306/rinbidb?...` | Metadata MySQL JDBC URL. |
 | `RINBI_DB_USERNAME` | `root` | Metadata database username. |
 | `RINBI_DB_PASSWORD` | `root123` | Metadata database password. |
-| `RINBI_SECRET` | `rinbi-local-dev-secret` | AES-256-GCM secret for stored data-source passwords. Must be overridden in production. |
+| `RINBI_SECRET` | `rinbi-local-dev-secret` | AES-256-GCM secret for stored data-source passwords and model API keys. Must be overridden in production; changing it makes existing ciphertexts unreadable. |
 | `RINBI_TOKEN_TTL_MINUTES` | `720` | Login-token lifetime in minutes. |
 | `RINBI_BOOTSTRAP_ENABLED` | `true` | Enables idempotent creation of the default administrator and demo data source. |
 | `RINBI_ADMIN_USERNAME` | `admin` | Bootstrap administrator username. |
 | `RINBI_ADMIN_PASSWORD` | `admin123` | Bootstrap administrator password. Change before deployment. |
 
-> **Secret warning:** the checked-in development configuration may contain a fallback LLM key. Treat any committed credential as compromised, remove it from the repository, and always provide your own value through `LLM_API_KEY`.
+> **No LLM variables:** `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL_NAME`, `LLM_THINKING_TYPE`, `LLM_REASONING_EFFORT`, and the `OLLAMA_*` variables no longer affect the running application. Models are configured in the `llm_model` table through the admin console. The only exception is an optional fallback: when `agent.llm.base-url` is set explicitly, `LlmConfig` also registers a YAML-based model for offline debugging and unit tests.
 
 The active profile is set in `application.yml` to `dev`. To use another profile, provide an `application-<profile>.yml` file and set `spring.profiles.active` accordingly. The HTTP port can be changed with `--server.port=<port>` or a profile-specific `server.port`.
 
@@ -223,37 +246,46 @@ The active profile is set in `application.yml` to `dev`. To use another profile,
 
 Configuration is bound under `agent.*` by `AgentProperties`.
 
-### Model
+### Model configuration (`llm_model` table)
+
+Models are not configured in YAML. Base URL, model names, API key, and sampling parameters live in the `llm_model` table and are maintained by an administrator in **Admin console → Models**. The API key is encrypted with AES-GCM before it is stored. Resolution order per request: the user's selection, then the global default model, then the first enabled model. A preference that points to a disabled or deleted model falls back to the default, and deleting a model clears the preferences that referenced it.
+
+| Column | Meaning |
+| --- | --- |
+| `model_key`, `name` | Globally unique identifier (letters, digits, underscore, hyphen) and the display name shown in the UI. |
+| `provider` | `openai-compatible` (DeepSeek / Qwen / OpenAI) or `ollama`. |
+| `base_url`, `model_name` | Service root URL and the chat model name. |
+| `reasoning_model_name` | Model used for the answer-formatting phase; empty falls back to `model_name`. |
+| `api_key` | AES-GCM ciphertext with the `enc:v1:` prefix. An empty value on update keeps the stored key. |
+| `temperature` | Sampling temperature (0-2); empty keeps the provider default. |
+| `top_p` | Nucleus-sampling topP (0.01-1). **Empty means the field is not sent**, which keeps reasoning endpoints that only accept default sampling parameters happy. |
+| `max_tokens`, `timeout_seconds` | Maximum answer tokens and request timeout; empty falls back to the provider default / 300 seconds. |
+| `context_window_chars` | Model context input limit in characters. Every model has a different window; set it per model in the admin console. Empty falls back to `agent.context.max-conversation-chars`. |
+| `reasoning_effort`, `thinking_type` | `reasoning_effort` and `thinking.type` request fields; empty means the field is not sent. |
+| `return_thinking` | Whether `reasoning_content` is parsed and streamed back as thinking. |
+| `log_requests`, `log_responses` | Request/response logging. Keep disabled in production. |
+| `default_model`, `enabled` | Global default flag (only one at a time) and availability flag. |
+
+Notes:
+
+- Sampling parameters are opt-in: when `temperature` or `top_p` is empty, the field is omitted from the request body and the server default applies. Set a value such as `topP = 0.8` to send it.
+- `return_thinking` only controls whether LangChain4j parses `reasoning_content`; it never adds a field to the request. To enable DeepSeek thinking mode you must set `thinking_type`, which sends `"thinking": {"type": "enabled"}`. Leave it empty for providers that reject the field.
+- Create, update, and delete invalidate the cached `ModelRuntime` (keyed by id plus `updated_at`), so the next request uses the new values.
+- Optional fallback: when `agent.llm.base-url` is set explicitly, `LlmConfig` also registers a YAML-based model. It exists only for offline debugging and unit tests; it ignores `llm_model` and never sends `top_p`:
 
 ```yaml
 agent:
   llm:
-    provider: openai-compatible
     base-url: ${LLM_BASE_URL:https://api.deepseek.com}
     api-key: ${LLM_API_KEY:replace-me}
-    model-name: ${LLM_MODEL_NAME:deepseek-flash}
-    reasoning-model-name: ${LLM_REASONING_MODEL_NAME:deepseek-flash}
-    thinking-type: ${LLM_THINKING_TYPE:enabled}
-    reasoning-effort: ${LLM_REASONING_EFFORT:}
+    model-name: ${LLM_MODEL_NAME:deepseek-chat}
+    reasoning-model-name: ${LLM_REASONING_MODEL_NAME:deepseek-chat}
     temperature: 0.2
     max-tokens: 8000
     timeout-seconds: 300
-    max-retries: 2
-    log-requests: true
-    log-responses: false
-    return-thinking: true
-    ollama:
-      enabled: false
-      base-url: ${OLLAMA_BASE_URL:}
-      model-name: ${OLLAMA_MODEL_NAME:}
 ```
 
-Notes:
-
-- `return-thinking` controls whether LangChain4j parses `reasoning_content` from the response. It does not add a thinking field to the request.
-- `thinking-type` writes `thinking: { type: <value> }` into the request body. It is a DeepSeek-specific option; leave it empty for incompatible endpoints.
-- `reasoning-effort` is sent only when non-empty. Supported values depend on the model.
-- Streaming models do not expose a built-in retry setting. Retries are handled by the service layer through Spring Retry.
+- Streaming models from LangChain4j expose no built-in retry setting; retries are handled by the service layer through Spring Retry.
 - Never enable request logging in production if prompts or metadata are sensitive.
 
 ### SQL safety and resource limits
@@ -293,6 +325,30 @@ agent:
 Memory is keyed by user ID and conversation ID. It preserves the most recent exchanges for follow-up questions and expires after the configured TTL. Full conversations are also persisted in MySQL and can be restored after a restart.
 
 When `allowed-origins` is empty, the backend allows all origins for `/api/**`. That is convenient for local debugging but should not be used in production. The CORS configuration allows `GET`, `POST`, `PUT`, `DELETE`, and `OPTIONS`, with all headers, including `Authorization`.
+
+### Context budget and rollover
+
+Every model has a different context window, so the per-conversation input budget is resolved in this order:
+
+1. `llm_model.context_window_chars` for the model selected by the current user.
+2. For report conversations, `agent.report.max-conversation-chars`.
+3. `agent.context.max-conversation-chars` (global fallback, default `120000`).
+4. The built-in hard fallback of `120000` characters.
+
+```yaml
+agent:
+  context:
+    warn-ratio: 0.75
+    max-conversation-chars: 120000
+    summary-max-chars: 2000
+    summary-source-chars: 12000
+```
+
+- Every chat turn adds `question.length() + answer.length()` to `chat_conversation.input_chars`; report turns add the prompt character count.
+- `ChatResponse` and `ConversationDetail` expose `inputChars`, `inputLimit`, and `warnRatio`. The frontend prompts the user when `inputChars >= inputLimit * warnRatio`.
+- On approval the frontend calls `POST /api/conversations/rollover`. The backend summarizes the old conversation (model-generated with a deterministic local fallback), stores it in `chat_conversation.context_summary`, creates a brand-new conversation ID, and keeps the datasource and statistical rules.
+- Report rollover also copies the Excel template into the new conversation (a `report_template` row plus an independent file), so deleting either conversation cannot break the other.
+- Subsequent prompts prepend the `context_summary` ("上一会话摘要") to the planner input.
 
 ### Authentication, encryption, and bootstrap
 
@@ -344,12 +400,16 @@ The metadata schema is defined in `src/main/resources/db/rinbidb-schema.sql` and
 | `sys_user` | Account, PBKDF2 hash, role, and status (`0` disabled/rejected, `1` active, `2` pending approval). |
 | `data_source` | Global query data-source configuration; the password is encrypted at rest. |
 | `user_data_source` | Grant relationship between users and data sources. |
-| `chat_conversation` | Conversation title, `feature_type` (`DATA_QA` / `REPORT`), most recent data source, accumulated model input characters for report conversations, and timestamps. |
+| `llm_model` | Model configuration: base URL, model names, AES-GCM-encrypted API key, temperature/topP and other sampling parameters, per-model context input limit (`context_window_chars`), default and enabled flags. |
+| `sys_user.llm_model_id` | The model a user selected; empty means "follow the global default". |
+| `chat_conversation` | Conversation title, `feature_type` (`DATA_QA` / `REPORT`), most recent data source, accumulated model input characters, compressed `context_summary` for rollover conversations, and timestamps. |
 | `chat_message` | User question or assistant response JSON. |
 | `stat_rule` | Reusable statistical rule for one data source. |
 | `stat_rule_input_field` | Tables and fields used by a rule, deleted with the rule. |
 | `report_template` | Imported Excel template for an intelligent report conversation: display name, stored file name, sheet summary, latest execution plan, and owner. One template per conversation. |
 | `report_file` | Metadata and ownership of generated report files, including the originating `template_id`; the binary lives under `agent.report.storage-dir`. |
+
+> Upgrade note: the schema is only created idempotently at startup (`CREATE TABLE IF NOT EXISTS`) and never adds columns to existing tables. If an older `llm_model` table lacks the `top_p` column, run `DROP TABLE llm_model;` before starting so the new definition applies, then re-enter the models in the admin console — or run `ALTER TABLE llm_model ADD COLUMN top_p DOUBLE NULL AFTER temperature;` to keep the existing rows.
 
 Important `data_source` fields:
 
@@ -469,8 +529,14 @@ Chat request:
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/conversations?limit=50&feature=REPORT` | List the current user's conversations, newest first. `feature` is `DATA_QA` or `REPORT`; omit it to return both. |
-| `GET` | `/conversations/{conversationId}` | Return a conversation with messages, structured assistant responses, and `featureType`. Report conversations also include `template`, `inputChars`, and `inputLimit`. |
+| `GET` | `/conversations/{conversationId}` | Return a conversation with messages, structured assistant responses, `featureType`, `contextSummary`, `inputChars`, `inputLimit`, and `warnRatio`. Report conversations also include `template`. |
 | `DELETE` | `/conversations/{conversationId}` | Delete the conversation and its messages, then clear its memory state. Report conversations also delete the template row and template file. Returns `204`. |
+
+### Conversation rollover (`/api/conversations`)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/rollover` | Create a new same-type conversation when the context is close to the model limit. Body: `conversationId`, `featureType` (`DATA_QA` / `REPORT`), optional `database`, optional `ruleIds`. Returns the new `conversationId`, compressed `summary`, `template` (for report conversations), `inputChars`, `inputLimit`, and `warnRatio`. |
 
 ### Intelligent reports (`/api/report`)
 
@@ -496,8 +562,18 @@ Chat request:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `agent.report.max-prompt-chars` | `30000` | Maximum characters for a single report prompt (template + schema + history + requirement). |
-| `agent.report.max-conversation-chars` | `120000` | Cumulative input budget for one report conversation. When exhausted, users must start a new conversation and upload the template again. |
+| `agent.report.max-conversation-chars` | `120000` | Report-specific fallback budget. `llm_model.context_window_chars` takes precedence when set. |
 | `agent.report.history-exchanges` | `4` | Number of recent exchanges included in the report prompt. |
+
+### Models (`/api/models`)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/` | Enabled models the current user can select, with `id`, `modelKey`, `name`, `provider`, `modelName`, `defaultModel`, and `selected`. Never includes base URLs or keys. |
+| `PUT` | `/preference` | Store the current user's choice with `{"modelId":1}`; `null` follows the global default. Returns the refreshed option list. |
+| `GET` | `/context?feature=DATA_QA` | Resolved input limit for the selected model and feature (`DATA_QA` / `REPORT`). Returns `modelId`, `name`, `contextWindowChars`, `inputLimit`, and `warnRatio`. The frontend calls it after switching models to refresh the character limit. |
+
+Resolution order is user preference, then the global default, then the first enabled model. A preference pointing to a disabled or deleted model falls back automatically.
 
 ### Administrator (`/api/admin`, `ADMIN` only)
 
@@ -512,8 +588,12 @@ Chat request:
 | `DELETE` | `/datasources/{dataSourceId}` | Delete a data source and all grants. Returns `204`. |
 | `GET` | `/datasources/{dataSourceId}/users` | Return all users and the current grant IDs for the authorization dialog. |
 | `PUT` | `/datasources/{dataSourceId}/users` | Replace grants with `{"userIds":[...]}`. Returns `204`. |
+| `GET` | `/models` | All model configurations, including disabled ones. Keys are reported only as `apiKeyConfigured`. |
+| `POST` | `/models` | Create a model configuration. The first model becomes the global default. |
+| `PUT` | `/models/{modelId}` | Update a model configuration. An empty `apiKey` keeps the stored key; an empty `topP` stops sending the parameter. |
+| `DELETE` | `/models/{modelId}` | Delete a model and clear the preferences that referenced it. Returns `204`. |
 
-User and data-source lists return `{ items, total, page, size }`. The maximum page size is 100. `AdminService` checks the administrator role again for every admin operation. Disabling an account revokes all of that user's tokens immediately.
+User and data-source lists return `{ items, total, page, size }`. The maximum page size is 100. `AdminService` and `ModelConfigService` check the administrator role again for every admin operation. Disabling an account revokes all of that user's tokens immediately.
 
 Data-source create/update body:
 
@@ -667,7 +747,7 @@ Build the executable jar:
 
 ```bash
 mvn clean package
-java -jar target/RinBIBackend-1.0-SNAPSHOT.jar
+java -jar target/RinBIBackend-2.1.0.jar
 ```
 
 The build excludes DevTools from the executable archive. Production configuration should be supplied through environment variables or an external profile, not by editing the packaged jar.
@@ -680,9 +760,10 @@ src/main/java/org/rin/
 ├─ agent/                    # Agent pipeline, LLM calls, streaming, memory, sanitization, DTOs
 ├─ admin/                    # User approval, global data-source administration and grants
 ├─ auth/                     # Registration, login, tokens, password hashing, user mapper
-├─ config/                   # Configuration properties, LLM, CORS, bootstrap, stream executor
+├─ config/                   # Configuration properties, optional YAML LLM fallback, CORS, bootstrap, stream executor
 ├─ db/                       # Data-source registry, schema metadata, SQL guard and query execution
-├─ history/                  # Conversation and message persistence and history DTOs
+├─ history/                  # Conversation/message persistence, rollover and summaries
+├─ model/                    # llm_model entity/mapper, runtime snapshot, per-user resolution, admin API
 ├─ report/                   # Excel reports: template store, plan validation, POI filling, file records
 ├─ rule/                     # Statistical-rule service, entities, mappers and DTOs
 ├─ security/                 # AES-GCM encryption for data-source passwords
@@ -691,7 +772,7 @@ src/main/java/org/rin/
 
 src/main/resources/
 ├─ application.yml           # Main configuration and active profile
-├─ application-dev.yml       # Port, metadata database, LLM, limits and logging
+├─ application-dev.yml       # Port, metadata database, limits and logging
 ├─ logback-dev.xml           # Log4j2 development configuration
 ├─ db/
 │  ├─ rinbidb-schema.sql     # Idempotent MySQL metadata schema
@@ -700,6 +781,7 @@ src/main/resources/
 └─ prompts/
    ├─ plan-system.txt        # Query-planning system prompt
    ├─ format-system.txt      # Answer-formatting system prompt
+   ├─ summary-system.txt     # Cross-conversation summary prompt (rollover)
    └─ report-system.txt      # Excel report planning (create and adjust) system prompt
 
 src/test/

@@ -6,10 +6,10 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  border-radius: var(--radius-lg);
-  background: rgba(252, 254, 255, 0.62);
-  box-shadow: var(--shadow-md);
+  border: 1px solid #e4eaf3;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 6px 22px rgba(23, 42, 78, 0.06);
 }
 
 .chat-scroll {
@@ -105,29 +105,6 @@
   border-color: #b9cff3;
   box-shadow: 0 8px 20px rgba(47, 111, 237, 0.1);
   transform: translateY(-2px);
-}
-
-.hero-features {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  margin-top: 26px;
-  color: var(--ink-faint);
-  font-size: 11.5px;
-}
-
-.hero-features span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.hero-features span::before {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #6ec8b0;
-  content: "";
 }
 
 /* ---------------- Messages ---------------- */
@@ -383,15 +360,59 @@
   margin-bottom: 10px;
 }
 
+/* 数据问答：当前会话累计输入字符数 */
+.chat-context-card {
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  border: 1px solid #e2e9f4;
+  border-radius: 10px;
+  background: #f8fafd;
+}
+
+.chat-context-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.chat-context-title {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chat-context-value {
+  color: var(--ink-faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-context-value.is-near-limit {
+  color: #c47b24;
+  font-weight: 600;
+}
+
+.chat-context-hint {
+  margin: 8px 0 0;
+  color: var(--ink-faint);
+  font-size: 10.5px;
+}
+
+.chat-context-card .el-progress-bar__outer {
+  background-color: #e8eef8;
+}
+
 .composer-card {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
-  padding: 9px 10px 9px 17px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
   border: 1px solid #dfe6f1;
-  border-radius: 17px;
+  border-radius: 12px;
   background: #fff;
-  box-shadow: 0 10px 28px rgba(28, 48, 82, 0.08);
+  box-shadow: 0 6px 18px rgba(28, 48, 82, 0.06);
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
@@ -401,12 +422,12 @@
 }
 
 .composer-card .el-textarea {
-  flex: 1;
+  width: 100%;
   min-width: 0;
 }
 
 .composer-card .el-textarea__inner {
-  padding: 8px 0;
+  padding: 4px 2px;
   border: none;
   background: transparent;
   box-shadow: none;
@@ -419,11 +440,59 @@
   color: #a6b1c2;
 }
 
+/* 输入框内部工具栏：左侧模型选择，右侧发送操作 */
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.composer-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.composer-model-label {
+  color: var(--ink-faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.composer-model-select {
+  width: 190px;
+  flex-shrink: 0;
+}
+
+/* 与右侧发送按钮保持同一高度（40px）与圆角 */
+.composer-model-select .el-input__wrapper {
+  min-height: 40px;
+  border-radius: 12px;
+}
+
+.composer-model-select .el-input__inner {
+  font-size: 13px;
+}
+
+.composer-model-hint {
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-hint.is-error {
+  color: #b06a2c;
+}
+
 .composer-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding-bottom: 1px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .composer-actions .el-button + .el-button {
@@ -511,6 +580,17 @@
   font-size: 10.5px;
 }
 
+/* 会话上下文占用：接近阈值时高亮，提示用户可新建续接会话 */
+.context-usage {
+  color: #9aa6b8;
+  white-space: nowrap;
+}
+
+.context-usage.is-near-limit {
+  color: #c47b24;
+  font-weight: 600;
+}
+
 .composer-tip kbd {
   padding: 1px 5px;
   border: 1px solid #dbe2ec;
@@ -523,8 +603,8 @@
 
 /* ---------------- Rule picker ---------------- */
 .rule-picker {
-  margin-top: 12px;
-  padding-top: 11px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px dashed var(--line);
 }
 
@@ -532,19 +612,20 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .rule-picker-label {
   color: var(--ink-soft);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 700;
+  letter-spacing: 0.08em;
 }
 
 .rule-picker-meta {
   margin-left: auto;
   color: var(--ink-faint);
-  font-size: 10.5px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -554,7 +635,7 @@
   background: none;
   color: var(--brand);
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -570,13 +651,14 @@
 
 .rule-select {
   width: 100%;
+  font-size: 13px;
 }
 
 .rule-picker-hint {
   margin: 6px 0 0;
   color: var(--ink-faint);
-  font-size: 10.5px;
-  line-height: 1.5;
+  font-size: 11.5px;
+  line-height: 1.55;
 }
 
 .rule-picker-hint.is-error {
@@ -591,7 +673,7 @@
   float: right;
   color: var(--ink-faint);
   font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* ---------------- Responsive ---------------- */
@@ -678,10 +760,6 @@
   .hero-chips {
     grid-template-columns: 1fr;
     margin-top: 22px;
-  }
-
-  .hero-features {
-    margin-top: 20px;
   }
 }
 
@@ -796,9 +874,21 @@
   }
 
   .composer-card {
-    gap: 8px;
-    padding: 7px 8px 7px 13px;
-    border-radius: 15px;
+    gap: 6px;
+    padding: 9px 10px;
+    border-radius: 12px;
+  }
+
+  .composer-model-label {
+    display: none;
+  }
+
+  .composer-model-select {
+    width: 132px;
+  }
+
+  .composer-model-select .el-input__wrapper {
+    min-height: 36px;
   }
 
   .send-button {
@@ -821,3 +911,19 @@
     display: none;
   }
 }
+
+/* ---------------- Model option ---------------- */
+.model-option-name {
+  margin-right: 8px;
+}
+
+.model-option-tag {
+  float: right;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: rgba(63, 122, 232, 0.12);
+  color: var(--brand);
+  font-size: 10px;
+  line-height: 18px;
+}
+

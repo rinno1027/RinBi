@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.retry.ExhaustedRetryException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -42,7 +43,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 智能报表输入达到上限：前端据此提示“新建会话并重新上传模板”。
+     * 智能报表输入达到上限：前端据此提示创建续接会话（自动复用模板并带入摘要）。
      */
     @ExceptionHandler(InputLimitException.class)
     public ResponseEntity<ApiError> handleInputLimit(InputLimitException e) {
@@ -81,8 +82,20 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(SqlExecutionException.class)
     public ResponseEntity<ApiError> handleSqlExecution(SqlExecutionException e) {
-        log.warn("SQL 执行异常: {}", e.getMessage());
-        return build(HttpStatus.INTERNAL_SERVER_ERROR, "SQL_EXECUTION_ERROR", "查询执行失败");
+        log.warn("模型生成的 SQL 执行异常: {}", e.getMessage());
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, "SQL_EXECUTION_ERROR",
+                "模型生成的 SQL 执行失败，请调整问题描述或重新生成");
+    }
+
+    /**
+     * 兜底：正常情况下 @Recover 会原样抛出非瞬时异常，不会出现找不到恢复方法；
+     * 这里避免把 Spring Retry 的内部提示 "Cannot locate recovery method" 暴露给前端。
+     */
+    @ExceptionHandler(ExhaustedRetryException.class)
+    public ResponseEntity<ApiError> handleRetryExhausted(ExhaustedRetryException e) {
+        log.error("Spring Retry 未匹配到恢复方法: {}", e.getMessage(), e);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, "SQL_EXECUTION_ERROR",
+                "模型生成的 SQL 执行失败，请调整问题描述或重新生成");
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

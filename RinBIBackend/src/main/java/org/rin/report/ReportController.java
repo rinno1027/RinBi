@@ -92,8 +92,9 @@ public class ReportController {
     /**
      * 在报表会话中生成或调整报表：复用会话绑定的模板，按本轮需求重新规划取数逻辑。
      *
-     * <p>累计输入超过 {@code agent.report.max-conversation-chars} 时返回
-     * {@code 400 / INPUT_LIMIT}，前端应引导用户新建会话并重新上传模板。</p>
+     * <p>累计输入超过当前模型上下文上限（未配置时回退
+     * {@code agent.report.max-conversation-chars}）时返回
+     * {@code 400 / INPUT_LIMIT}，前端应引导用户创建续接会话（自动复用模板并带入摘要）。</p>
      */
     @PostMapping("/chat")
     public ChatResponse chat(

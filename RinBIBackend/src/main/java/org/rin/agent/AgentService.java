@@ -11,6 +11,9 @@ import org.rin.exception.BadRequestException;
 import org.rin.exception.ChatCancelledException;
 import org.rin.history.HistoryService;
 import org.rin.history.HistoryService.HistoryExchange;
+import org.rin.model.ModelConfigService;
+import org.rin.model.ModelContext;
+import org.rin.model.ModelRuntime;
 import org.rin.rule.StatRuleService;
 import org.rin.task.ChatTask;
 import org.slf4j.Logger;
@@ -43,6 +46,9 @@ public class AgentService {
 
     @Autowired
     private LlmService llmService;
+
+    @Autowired
+    private ModelConfigService modelConfigService;
 
     @Autowired
     private SchemaService schemaService;
@@ -138,12 +144,29 @@ public class AgentService {
     /**
      * 执行已通过 {@link #prepare(Long, ChatRequest)} 校验的请求，并支持中途取消。
      *
+     * <p>入口处按用户偏好解析模型并绑定到当前线程，模型调用阶段只从
+     * {@link ModelContext} 读取，避免把 modelId 逐层透传。</p>
+     */
+    public ChatResponse execute(Long userId, ChatRequest prepared, ChatStreamListener listener,
+                                ChatTask task) {
+        ModelRuntime runtime = modelConfigService.resolveForUser(userId);
+        ModelContext.bind(runtime);
+        try {
+            return executeWithModel(userId, prepared, listener, task);
+        } finally {
+            ModelContext.unbind();
+        }
+    }
+
+    /**
+     * 实际执行入口。
+     *
      * <p>{@code task} 由 {@link org.rin.task.ChatTaskRegistry} 创建：用户点击停止、
      * 关闭页面或 SSE 断开时会被取消，各阶段检查点与模型等待期间都会抛出
      * {@link ChatCancelledException}，立即停止后续的模型调用与 SQL 执行。</p>
      */
-    public ChatResponse execute(Long userId, ChatRequest prepared, ChatStreamListener listener,
-                                ChatTask task) {
+    private ChatResponse executeWithModel(Long userId, ChatRequest prepared,
+                                          ChatStreamListener listener, ChatTask task) {
         long start = System.currentTimeMillis();
         String conversationId = prepared.getConversationId();
         ChatResponse response;
@@ -162,9 +185,10 @@ public class AgentService {
                     e.getMessage(), start);
             sanitizeReason(userId, prepared.getDatabase(), response);
         } catch (SqlExecutionException e) {
-            log.warn("查询执行失败: database={}, error={}",
+            log.warn("模型生成的 SQL 执行失败: database={}, error={}",
                     prepared.getDatabase(), e.getMessage(), e);
-            response = failure(conversationId, AgentStatus.ERROR, "查询执行失败，请稍后重试",
+            response = failure(conversationId, AgentStatus.ERROR,
+                    "模型生成的 SQL 执行失败，请调整问题描述或重新生成（可能是模型对表结构/字段理解有误）",
                     e.getMessage(), start);
             // 数据库异常常带出真实表名/字段名，返回给前端前同样做业务名替换。
             sanitizeReason(userId, prepared.getDatabase(), response);
@@ -188,6 +212,12 @@ public class AgentService {
         hydrateMemory(userId, conversationId);
         String historyText = conversationMemory.getHistoryText(
                 ConversationMemory.memoryKey(userId, conversationId));
+        // 新建续接会话时把上一会话摘要带入规划提示词，保持压缩后的上下文。
+        String contextSummary = historyService.contextSummary(userId, conversationId);
+        if (StringUtils.hasText(contextSummary)) {
+            historyText = "上一会话摘要：\n" + contextSummary
+                    + (StringUtils.hasText(historyText) ? "\n\n" + historyText : "");
+        }
 
         throwIfCancelled(task);
         QueryPlan plan = llmService.plan(question, requestedDatabase, schemaText,
@@ -227,7 +257,9 @@ public class AgentService {
         try {
             safeSql = sqlGuard.validate(plan.getSql());
         } catch (UnsafeSqlException e) {
-            log.warn("生成的 SQL 未通过只读校验: database={}, reason={}", databaseKey, e.getMessage());
+            log.warn("生成的 SQL 未通过只读校验: userId={}, model={}, database={}, sql={}, reason={}",
+                    userId, ModelContext.describeCurrent(), databaseKey,
+                    plan.getSql(), e.getMessage());
             ChatResponse response = baseResponse(conversationId, AgentStatus.UNSAFE_SQL,
                     "该请求生成了非只读 SQL，已被安全策略拦截。请改为查询类问题。",
                     e.getMessage(), start);
@@ -504,12 +536,22 @@ public class AgentService {
         } catch (RuntimeException e) {
             log.debug("写入会话记忆失败: {}", e.getMessage());
         }
+        // 统计本轮输入消耗：用「问题 + 答案」字符数近似本轮提示词占用，
+        // 上限取当前用户所选模型的 context-window-chars（未配置时回退全局配置）。
+        long consumed = (question == null ? 0L : question.length())
+                + (response.getAnswer() == null ? 0L : response.getAnswer().length());
+        long usedChars = historyService.inputChars(userId, conversationId);
+        response.setInputChars(usedChars + Math.max(0L, consumed));
+        response.setInputLimit(historyService.contextChars(userId, HistoryService.FEATURE_DATA_QA));
+        response.setWarnRatio(historyService.warnRatio());
         try {
             historyService.recordExchange(userId, conversationId, question,
                     response.getDatabase(), response);
         } catch (RuntimeException e) {
             log.warn("写入历史对话失败: {}", e.getMessage());
         }
+        // 会话行可能刚由 recordExchange 创建，这里再累加，保证首轮消耗也被统计。
+        historyService.addInputChars(userId, conversationId, consumed);
     }
 
     /**

@@ -24,6 +24,7 @@ public class AgentProperties {
     private Security security = new Security();
     private Bootstrap bootstrap = new Bootstrap();
     private Report report = new Report();
+    private Context context = new Context();
 
     @Data
     public static class Llm {
@@ -40,8 +41,9 @@ public class AgentProperties {
          */
         private String reasoningEffort;
         /**
-         * 思考模式开关，写入请求体的 thinking.type（DeepSeek 支持 enabled / disabled）。
-         * 留空则不发送该字段，由服务端默认值决定；不支持该参数的服务请保持为空。
+         * 思考模式开关（enabled / disabled，留空不下发）。
+         * OpenAI 兼容服务写入请求体 thinking.type；本地 Ollama 映射为请求体 think。
+         * 留空时使用服务端/模型的默认行为；不支持思考的模型请留空或设为 disabled。
          */
         private String thinkingType;
         private Double temperature;
@@ -164,6 +166,30 @@ public class AgentProperties {
     }
 
     /**
+     * 上下文窗口与跨会话摘要配置，对应 agent.context.*。
+     */
+    @Data
+    public static class Context {
+        /**
+         * 会话输入达到该比例时提示用户新建会话（0~1，默认 0.75）。
+         */
+        private Double warnRatio = 0.75;
+        /**
+         * 全局回退的会话累计输入字符预算；模型 context_window_chars 优先，
+         * 报表会话优先 agent.report.max-conversation-chars。
+         */
+        private Integer maxConversationChars;
+        /**
+         * 跨会话摘要的最大字符数。
+         */
+        private Integer summaryMaxChars = 2000;
+        /**
+         * 生成摘要时最多读取的历史对话字符数。
+         */
+        private Integer summarySourceChars = 12000;
+    }
+
+    /**
      * 智能报表配置，对应 agent.report.*。
      */
     @Data
@@ -201,7 +227,7 @@ public class AgentProperties {
          */
         private Integer maxPromptChars = 30_000;
         /**
-         * 同一报表会话累计可用的输入字符预算；超出后需要新建会话并重新上传模板。
+         * 报表会话的回退预算；模型 context_window_chars 优先。
          */
         private Integer maxConversationChars = 120_000;
         /**

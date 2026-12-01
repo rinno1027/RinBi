@@ -229,6 +229,14 @@
   width: 100%;
 }
 
+.admin-field-hint {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .admin-ds-form .el-form-item {
   margin-bottom: 15px;
 }
@@ -407,5 +415,57 @@
   .admin-access-toolbar .admin-search {
     width: 100%;
   }
+}
+
+
+/* ---------------- 管理控制台（多标签） ---------------- */
+.admin-console {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.admin-console-tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 12px 20px 0;
+  overflow-x: auto;
+}
+
+.admin-console-tab {
+  padding: 7px 16px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.admin-console-tab:hover {
+  background: rgba(63, 122, 232, 0.08);
+  color: var(--brand);
+}
+
+.admin-console-tab.active {
+  border-color: rgba(63, 122, 232, 0.35);
+  background: rgba(63, 122, 232, 0.12);
+  color: var(--brand);
+}
+
+.admin-inline-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }
 

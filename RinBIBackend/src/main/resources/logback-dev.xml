@@ -3,12 +3,19 @@
 <!--Configuration后面的status，这个用于设置log4j2自身内部的信息输出，可以不设置，当设置成trace时，你会看到log4j2内部各种详细输出-->
 <!--monitorInterval：Log4j能够自动检测修改配置 文件和重新配置本身，设置间隔秒数-->
 <configuration status="WARN" monitorInterval="60">
+    <!--
+        把 logback 的日志级别同步给 JUL（java.util.logging）。
+        JDK HttpClient / System.Logger 走 JUL，若不传播级别，下面的 logger 配置对它们不生效。
+    -->
+    <contextListener class="ch.qos.logback.classic.jul.LevelChangePropagator">
+        <resetJUL>true</resetJUL>
+    </contextListener>
     <!--先定义所有的appender-->
     <appenders>
         <!--这个输出控制台的配置-->
         <console name="Console" target="SYSTEM_OUT">
             <!--输出日志的格式-->
-            <PatternLayout pattern="[%d{HH:mm:ss:SSS}] [%p] - %l - %m%n"/>
+            <PatternLayout pattern="[%d{HH:mm:ss:SSS}] [%p] [%logger{40}] - %m%n"/>
         </console>
         <!--文件会打印出所有信息，这个log每次运行程序会自动清空，由append属性决定，这个也挺有用的，适合临时测试用-->
         <!-- <File name="log" fileName="jmeter.log" append="false">
@@ -19,7 +26,7 @@
                      filePattern="D:/logs/$${date:yyyy-MM}/info-%d{yyyy-MM-dd}-%i.log">
             <!--控制台只输出level及以上级别的信息（onMatch），其他的直接拒绝（onMismatch）-->
             <ThresholdFilter level="info" onMatch="ACCEPT" onMismatch="DENY"/>
-            <PatternLayout pattern="[%d{HH:mm:ss:SSS}] [%p] - %l - %m%n"/>
+            <PatternLayout pattern="[%d{HH:mm:ss:SSS}] [%p] [%logger{40}] - %m%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="100 MB"/>
@@ -28,7 +35,7 @@
         <RollingFile name="RollingFileWarn" fileName="D:/logs/agent.log"
                      filePattern="D:/logs/$${date:yyyy-MM}/warn-%d{yyyy-MM-dd}-%i.log">
             <ThresholdFilter level="warn" onMatch="ACCEPT" onMismatch="DENY"/>
-            <PatternLayout pattern="[%d{HH:mm:ss:SSS}] [%p] - %l - %m%n"/>
+            <PatternLayout pattern="[%d{HH:mm:ss:SSS}] [%p] [%logger{40}] - %m%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="100 MB"/>
@@ -39,7 +46,7 @@
         <RollingFile name="RollingFileError" fileName="D:/logs/agent.log"
                      filePattern="D:/logs/$${date:yyyy-MM}/error-%d{yyyy-MM-dd}-%i.log">
             <ThresholdFilter level="error" onMatch="ACCEPT" onMismatch="DENY"/>
-            <PatternLayout pattern="[%d{HH:mm:ss:SSS}] [%p] - %l - %m%n"/>
+            <PatternLayout pattern="[%d{HH:mm:ss:SSS}] [%p] [%logger{40}] - %m%n"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>
                 <SizeBasedTriggeringPolicy size="100 MB"/>
@@ -48,11 +55,50 @@
     </appenders>
     <!--然后定义logger，只有定义了logger并引入的appender，appender才会生效-->
     <loggers>
-        <!--过滤掉spring和mybatis的一些无用的DEBUG信息-->
-        <logger name="org.springframework" level="INFO"></logger>
-<!--        <logger name="org.mybatis" level="INFO"></logger> &ndash;&gt;-->
+        <!-- 应用自身日志保持 DEBUG，便于排查业务流程 -->
+        <logger name="org.rin" level="DEBUG"/>
+
+        <!-- ==================== 框架非必要日志收敛 ==================== -->
+        <!-- Spring / MyBatis / MyBatis-Plus 自身框架日志收敛（不影响 Mapper 的 SQL 日志） -->
+        <logger name="org.springframework" level="INFO"/>
+        <logger name="org.springframework.web" level="INFO"/>
+        <!-- Spring 启动时打印的 HandleMapping 诊断日志（logger 名称带下划线前缀） -->
+        <logger name="_org.springframework" level="INFO"/>
+        <logger name="org.mybatis" level="INFO"/>
+        <logger name="com.baomidou" level="INFO"/>
+
+        <!-- 连接池与数据库驱动 -->
+        <logger name="com.zaxxer.hikari" level="INFO"/>
+        <logger name="com.mysql" level="INFO"/>
+
+        <!-- Apache HttpClient：连接池/请求细节只在 WARN 以上输出 -->
+        <logger name="org.apache" level="INFO"/>
+        <logger name="org.apache.hc" level="WARN"/>
+
+        <!-- LangChain4j：即使模型配置勾选了“请求日志”，也不会刷屏；
+             需要排查时可在本地临时改成 DEBUG -->
+        <logger name="dev.langchain4j" level="INFO"/>
+        <logger name="com.fasterxml.jackson" level="INFO"/>
+
+        <!--
+            JDK HttpClient / System.Logger 通过 JUL 桥接到 SLF4J。
+            这些 DEBUG 日志是每个 HTTP 请求/响应/连接的底层细节，统一压到 WARN；
+            日志格式已改用 %logger，因此不会再出现 LoggingProviderImpl$JULWrapper.log 这种调用位置。
+        -->
+        <logger name="jdk.internal.net.http" level="WARN"/>
+        <logger name="jdk.internal.net.http.common" level="WARN"/>
+        <logger name="jdk.internal.net.http.frame" level="WARN"/>
+        <logger name="jdk.internal.net.http.hpack" level="WARN"/>
+        <logger name="jdk.internal.net.http.websocket" level="WARN"/>
+        <logger name="jdk.internal.httpclient" level="WARN"/>
+        <logger name="jdk.event.security" level="WARN"/>
+        <logger name="java.net.http" level="WARN"/>
+        <logger name="sun.net.www" level="WARN"/>
+        <logger name="sun.net.www.protocol.http" level="WARN"/>
+        <logger name="sun.util.logging" level="WARN"/>
+
         <!-- 这里设置日志级别 -->
-        <root level="debug">
+        <root level="DEBUG">
             <appender-ref ref="Console"/>
             <appender-ref ref="RollingFileInfo"/>
             <appender-ref ref="RollingFileWarn"/>

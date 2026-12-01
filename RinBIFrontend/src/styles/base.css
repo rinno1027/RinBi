@@ -73,8 +73,8 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 16px 30px;
+  gap: 18px;
+  padding: 12px 24px;
   color: #f8fbff;
   background:
     radial-gradient(600px 200px at 12% 0%, rgba(86, 156, 255, 0.28), transparent 65%),
@@ -93,13 +93,13 @@ button {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
   color: #06182f;
   background: linear-gradient(135deg, #a9e9ff 0%, #60c6ff 45%, #7cf0d2 100%);
   box-shadow: 0 8px 22px rgba(80, 190, 255, 0.32);
-  font-size: 23px;
+  font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.04em;
 }
@@ -110,7 +110,7 @@ button {
 
 .brand-text h1 {
   margin: 0;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: 0.01em;
 }
@@ -118,14 +118,14 @@ button {
 .brand-text p {
   margin: 3px 0 0;
   color: rgba(220, 234, 255, 0.66);
-  font-size: 12px;
+  font-size: 11px;
   letter-spacing: 0.02em;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -133,12 +133,12 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 12px;
+  padding: 6px 11px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
   color: rgba(236, 244, 255, 0.82);
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
@@ -161,12 +161,14 @@ button {
 }
 
 .clear-button {
-  padding: 8px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
+  height: 32px;
+  padding: 0 13px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
   color: rgba(240, 246, 255, 0.88);
   font-size: 12px;
+  line-height: 1;
   transition: background 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
 }
 
@@ -184,30 +186,65 @@ button {
 .app-body {
   display: flex;
   flex: 1;
-  gap: 20px;
+  gap: 16px;
   width: 100%;
   max-width: 1560px;
   min-height: 0;
   margin: 0 auto;
-  padding: 20px 28px 24px;
+  padding: 16px 20px 18px;
 }
 
 .side-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  width: 292px;
+  gap: 12px;
+  width: 288px;
+  min-height: 0;
   flex-shrink: 0;
   overflow-y: auto;
   padding-right: 2px;
 }
 
 .panel-card {
-  padding: 18px;
-  border: 1px solid rgba(226, 233, 243, 0.9);
-  border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: var(--shadow-sm);
+  padding: 14px;
+  border: 1px solid #e4eaf3;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(23, 42, 78, 0.04);
+}
+
+/*
+ * 桌面端把左侧栏做成与右侧对话框一致的整列面板：
+ * 高度随 app-body 拉伸铺满，内部各区块用分隔线区分，上下边与对话框对齐。
+ */
+@media (min-width: 901px) {
+  .side-panel {
+    gap: 0;
+    padding: 14px;
+    border: 1px solid #e4eaf3;
+    border-radius: 14px;
+    background: #ffffff;
+    box-shadow: 0 6px 22px rgba(23, 42, 78, 0.06);
+  }
+
+  .side-panel .panel-card {
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .side-panel .panel-card + .panel-card {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  .side-panel .session-box {
+    margin-top: auto;
+    padding-top: 12px;
+  }
 }
 
 .panel-title-row {
@@ -218,15 +255,15 @@ button {
 }
 
 .panel-title {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   color: var(--ink-soft);
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
 }
 
 .panel-title-row .panel-title {
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .panel-loading {
@@ -262,15 +299,15 @@ button {
 }
 
 .db-detail {
-  margin-top: 13px;
-  padding-top: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px dashed var(--line);
 }
 
 .db-detail p {
   margin: 0 0 10px;
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.65;
 }
 
@@ -278,66 +315,6 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.example-item {
-  display: flex;
-  gap: 9px;
-  width: 100%;
-  margin-top: 8px;
-  padding: 10px 11px;
-  border: 1px solid transparent;
-  border-radius: 11px;
-  background: var(--surface-soft);
-  color: var(--ink);
-  font-size: 12.5px;
-  line-height: 1.55;
-  text-align: left;
-  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
-}
-
-.example-item:hover {
-  border-color: #c9d9f7;
-  background: var(--brand-soft);
-  transform: translateX(2px);
-}
-
-.example-arrow {
-  color: var(--brand);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.safety-card {
-  background: linear-gradient(160deg, #fbfdff 0%, #f3f8ff 100%);
-}
-
-.safety-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.safety-list li {
-  position: relative;
-  padding-left: 18px;
-  color: var(--ink-soft);
-  font-size: 12px;
-  line-height: 1.65;
-}
-
-.safety-list li + li {
-  margin-top: 7px;
-}
-
-.safety-list li::before {
-  position: absolute;
-  top: 0;
-  left: 0;
-  color: #38b18a;
-  content: "✓";
-  font-size: 11px;
-  font-weight: 700;
 }
 
 .session-box {

@@ -52,21 +52,13 @@
           v-if="isAdmin"
           type="button"
           class="admin-toggle-button"
-          :class="{ active: adminMode }"
-          @click="toggleAdminMode"
+          :class="{ active: consoleMode }"
+          @click="toggleConsole"
         >
-          {{ adminMode ? '返回问答' : '用户管理' }}
+          {{ consoleMode ? '返回问答' : '管理控制台' }}
         </button>
         <button
-          v-if="isAdmin"
-          type="button"
-          class="admin-toggle-button"
-          :class="{ active: dataSourceMode }"
-          @click="toggleDataSourceMode"
-        >
-          {{ dataSourceMode ? '返回问答' : '数据源管理' }}
-        </button>
-        <button
+          v-else
           type="button"
           class="admin-toggle-button"
           :class="{ active: ruleMode }"
@@ -75,7 +67,7 @@
           {{ ruleMode ? '返回问答' : '统计规则' }}
         </button>
         <button
-          v-if="!adminMode && !dataSourceMode && !ruleMode"
+          v-if="!consoleMode && !ruleMode"
           type="button"
           class="clear-button"
           :disabled="sending || clearing || (!messages.length && !activeConversationId)"
@@ -89,15 +81,12 @@
       </div>
     </header>
 
-    <AdminPanel
-      v-if="adminMode && isAdmin"
+    <AdminConsole
+      v-if="consoleMode && isAdmin"
       :current-user="currentUser"
-      @close="adminMode = false"
-    />
-
-    <DataSourcePanel
-      v-else-if="dataSourceMode && isAdmin"
-      @close="dataSourceMode = false"
+      :initial-tab="consoleTab"
+      @close="closeConsole"
+      @changed="handleRulesChanged"
     />
 
     <RulePanel
@@ -117,7 +106,6 @@
 
           <el-select
             v-model="selectedDatabase"
-            size="large"
             class="db-select"
             placeholder="自动选择数据源"
             :disabled="!databases.length"
@@ -156,7 +144,7 @@
                   v-if="ruleOptions.length"
                   type="button"
                   class="rule-picker-link"
-                  :disabled="sending"
+                  :disabled="sending || rollingOver"
                   @click="toggleAllRules"
                 >
                   {{ allRulesSelected ? '清空' : '全选' }}
@@ -173,7 +161,6 @@
               collapse-tags-tooltip
               filterable
               clearable
-              size="small"
               class="rule-select"
               :multiple-limit="50"
               :loading="loadingRules"
@@ -332,29 +319,6 @@
           </p>
         </section>
 
-        <section class="panel-card">
-          <h2 class="panel-title">提问示例</h2>
-          <button
-            v-for="example in examples"
-            :key="example"
-            type="button"
-            class="example-item"
-            @click="useExample(example)"
-          >
-            <span class="example-arrow">↗</span>
-            <span>{{ example }}</span>
-          </button>
-        </section>
-
-        <section class="panel-card safety-card">
-          <h2 class="panel-title">安全边界</h2>
-          <ul class="safety-list">
-            <li>仅允许 SELECT / WITH … SELECT 只读语句</li>
-            <li>结果行数、字符数与执行时间均有上限</li>
-            <li>数据库凭据只保留在后端，不下发前端</li>
-          </ul>
-        </section>
-
         <div class="session-box">
           <span class="session-label">{{ isReportMode ? '报表会话' : '当前会话' }}</span>
           <code class="session-id">{{ activeConversationId || '首次使用时自动创建' }}</code>
@@ -382,28 +346,12 @@
               <el-button
                 type="primary"
                 :loading="uploadingTemplate"
-                :disabled="sending"
+                :disabled="sending || rollingOver"
                 @click="triggerTemplateUpload"
               >
                 {{ reportTemplate ? '新建会话并更换模板' : '上传 Excel 模板' }}
               </el-button>
               <span class="hero-hint">一个会话只对应一个模板，需要更换时请新建会话。</span>
-            </div>
-            <div v-else class="hero-chips">
-              <button
-                v-for="example in examples"
-                :key="example"
-                type="button"
-                class="hero-chip"
-                @click="useExample(example)"
-              >
-                {{ example }}
-              </button>
-            </div>
-            <div class="hero-features">
-              <span>只读查询</span>
-              <span>{{ isReportMode ? '模板落盘' : '自动选库' }}</span>
-              <span>{{ isReportMode ? '多轮调整' : 'SQL 可追溯' }}</span>
             </div>
           </div>
 
@@ -434,8 +382,41 @@
             :closable="false"
             show-icon
             :title="`当前模板：${reportTemplate.templateName}`"
-            :description="`上下文占用 ${reportInputChars} / ${reportInputLimit || '—'} 字符；达到上限后需要新建会话并重新上传模板。`"
+            :description="`上下文占用 ${reportInputChars} / ${reportInputLimit || '—'} 字符（${contextPercent}%）；达到 ${Math.round(contextWarnRatio * 100)}% 后会提示新建会话，并自动复用模板、带入摘要。`"
           />
+
+          <!-- 数据问答：展示当前会话累计输入字符数，接近模型上限时高亮 -->
+          <div v-if="!isReportMode && chatInputLimit" class="chat-context-card">
+            <div class="chat-context-head">
+              <span class="chat-context-title">当前会话上下文</span>
+              <span
+                class="chat-context-value"
+                :class="{ 'is-near-limit': contextPercent >= Math.round(contextWarnRatio * 100) }"
+              >
+                {{ chatInputChars.toLocaleString('zh-CN') }} /
+                {{ chatInputLimit.toLocaleString('zh-CN') }} 字符（{{ contextPercent }}%）
+              </span>
+            </div>
+            <el-progress
+              :percentage="contextPercent"
+              :stroke-width="6"
+              :show-text="false"
+              :color="contextPercent >= Math.round(contextWarnRatio * 100) ? '#c47b24' : '#4b8bf5'"
+            />
+            <p class="chat-context-hint">
+              达到 {{ Math.round(contextWarnRatio * 100) }}% 后可创建续接会话，自动带入上一会话摘要。
+              <el-button
+                v-if="contextPercent >= Math.round(contextWarnRatio * 100)"
+                link
+                type="warning"
+                size="small"
+                :loading="rollingOver"
+                @click="handleContextRolloverWithPending"
+              >
+                立即创建
+              </el-button>
+            </p>
+          </div>
 
           <div class="composer-card">
             <el-input
@@ -450,43 +431,76 @@
                   ? '描述报表需求或调整点，例如：按月份重排并增加同比列'
                   : '例如：2026 年各产品类别的销售额排名'
               "
-              :disabled="sending"
+              :disabled="sending || rollingOver"
               @keydown="handleKeydown"
             />
-            <div class="composer-actions">
-              <span v-if="question.length" class="char-count">{{ question.length }} / 2000</span>
-              <el-button
-                v-if="isReportMode"
-                class="report-button"
-                :loading="uploadingTemplate"
-                :disabled="sending"
-                :title="
-                  reportTemplate
-                    ? '新建报表会话并上传新的 Excel 模板'
-                    : '上传 Excel 模板，创建报表会话'
-                "
-                @click="triggerTemplateUpload"
-              >
-                {{ reportTemplate ? '新建会话' : '上传模板' }}
-              </el-button>
-              <el-button
-                v-if="sending"
-                class="stop-button"
-                :loading="stopping"
-                title="停止本次生成，已生成的内容会保留在当前页面"
-                @click="handleStop"
-              >
-                {{ stopping ? '停止中…' : '停止' }}
-              </el-button>
-              <el-button
-                v-else
-                type="primary"
-                class="send-button"
-                :disabled="!canSend"
-                @click="handleSend"
-              >
-                发送
-              </el-button>
+            <div class="composer-toolbar">
+              <div class="composer-toolbar-left">
+                <span class="composer-model-label">模型</span>
+                <el-select
+                  v-if="modelOptions.length"
+                  v-model="selectedModelId"
+                  size="large"
+                  class="composer-model-select"
+                  placeholder="使用默认模型"
+                  :disabled="savingModel || rollingOver"
+                  :loading="savingModel"
+                  :title="modelError || '选择本次对话使用的模型'"
+                  @change="handleModelChange"
+                >
+                  <el-option
+                    v-for="model in modelOptions"
+                    :key="model.id"
+                    :label="model.name"
+                    :value="model.id"
+                  >
+                    <span class="model-option-name">{{ model.name }}</span>
+                    <span v-if="model.defaultModel" class="model-option-tag">默认</span>
+                  </el-option>
+                </el-select>
+                <span
+                  v-else
+                  class="composer-model-hint"
+                  :class="{ 'is-error': modelError }"
+                >
+                  {{ loadingModels ? '模型加载中…' : modelError || '暂无可用模型' }}
+                </span>
+                <span v-if="question.length" class="char-count">{{ question.length }} / 2000</span>
+              </div>
+              <div class="composer-actions">
+                <el-button
+                  v-if="isReportMode"
+                  class="report-button"
+                  :loading="uploadingTemplate"
+                  :disabled="sending || rollingOver"
+                  :title="
+                    reportTemplate
+                      ? '新建报表会话并上传新的 Excel 模板'
+                      : '上传 Excel 模板，创建报表会话'
+                  "
+                  @click="triggerTemplateUpload"
+                >
+                  {{ reportTemplate ? '新建会话' : '上传模板' }}
+                </el-button>
+                <el-button
+                  v-if="sending"
+                  class="stop-button"
+                  :loading="stopping"
+                  title="停止本次生成，已生成的内容会保留在当前页面"
+                  @click="handleStop"
+                >
+                  {{ stopping ? '停止中…' : '停止' }}
+                </el-button>
+                <el-button
+                  v-else
+                  type="primary"
+                  class="send-button"
+                  :disabled="!canSend"
+                  @click="handleSend"
+                >
+                  发送
+                </el-button>
+              </div>
             </div>
           </div>
           <input
@@ -499,6 +513,13 @@
 
           <div class="composer-tip">
             <span><kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
+            <span
+              v-if="activeInputLimit"
+              class="context-usage"
+              :class="{ 'is-near-limit': contextPercent >= Math.round(contextWarnRatio * 100) }"
+            >
+              上下文 {{ activeInputChars }} / {{ activeInputLimit }}（{{ contextPercent }}%）
+            </span>
             <span v-if="isReportMode">
               模板与报表文件均保存在服务器 · 一个会话一个模板 · 仅执行只读查询
             </span>
@@ -512,10 +533,9 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import AdminPanel from './components/AdminPanel.vue'
+import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
+import AdminConsole from './components/AdminConsole.vue'
 import ChatMessage from './components/ChatMessage.vue'
-import DataSourcePanel from './components/DataSourcePanel.vue'
 import LoginView from './components/LoginView.vue'
 import RulePanel from './components/RulePanel.vue'
 import { deleteConversation, fetchDatabases, fetchHealth, sendQuestion, stopConversation } from './api/agent'
@@ -529,25 +549,25 @@ import {
 import {
   deleteHistoryConversation,
   fetchConversationDetail,
-  fetchConversations
+  fetchConversations,
+  rolloverConversation
 } from './api/history'
 import { fetchRuleOptions } from './api/rules'
+import { fetchModelOptions, fetchModelContext, updateModelPreference } from './api/models'
 import { createConversationId, FEATURE, formatDateTime, STORAGE_KEYS } from './utils/format'
 import { clearToken, getToken, UNAUTHORIZED_EVENT } from './utils/session'
-
-const examples = [
-  '按地区统计客户数量，并计算每个地区的客户占比',
-  '2026 年各产品类别的销售额排名',
-  '列出金额最高的 5 个订单及其客户名称',
-  '找出从未下过订单的客户'
-]
 
 const currentUser = ref(null)
 const authChecking = ref(true)
 const loggingOut = ref(false)
-const adminMode = ref(false)
-const dataSourceMode = ref(false)
+const consoleMode = ref(false)
+const consoleTab = ref('users')
 const ruleMode = ref(false)
+const modelOptions = ref([])
+const selectedModelId = ref(null)
+const loadingModels = ref(false)
+const savingModel = ref(false)
+const modelError = ref('')
 const historyList = ref([])
 const loadingHistory = ref(false)
 const restoringId = ref('')
@@ -567,6 +587,17 @@ const reportTemplate = ref(null)
 const reportTemplates = ref([])
 const reportInputChars = ref(0)
 const reportInputLimit = ref(0)
+const chatInputChars = ref(0)
+const chatInputLimit = ref(0)
+// 模型上下文比例阈值（后端 agent.context.warn-ratio）与已提示过的会话，避免重复弹框。
+const contextWarnRatio = ref(0.75)
+const contextWarnedConversationId = ref('')
+const rollingOver = ref(false)
+// 续接会话完成后需要自动补发的内容：{ feature: 'chat'|'report', text: string }
+const pendingQuestion = ref(null)
+let pendingFlushRetry = 0
+// 全屏加载实例：摘要生成可能耗时，避免用户以为点击无效
+let rolloverLoading = null
 const uploadingTemplate = ref(false)
 const downloadingTemplate = ref(false)
 const serviceOnline = ref(null)
@@ -596,6 +627,19 @@ const isReportMode = computed(() => activeFeature.value === 'report')
 const activeConversationId = computed(() =>
   isReportMode.value ? reportConversationId.value : conversationId.value
 )
+const activeInputChars = computed(() =>
+  isReportMode.value ? reportInputChars.value : chatInputChars.value
+)
+const activeInputLimit = computed(() =>
+  isReportMode.value ? reportInputLimit.value : chatInputLimit.value
+)
+const contextPercent = computed(() => {
+  const limit = activeInputLimit.value
+  if (!limit || limit <= 0) {
+    return 0
+  }
+  return Math.min(100, Math.round((activeInputChars.value / limit) * 100))
+})
 const currentDatabase = computed(() =>
   databases.value.find((database) => database.key === selectedDatabase.value)
 )
@@ -605,7 +649,11 @@ const allRulesSelected = computed(
     selectedRuleIds.value.length === ruleOptions.value.length
 )
 const canSend = computed(
-  () => question.value.trim().length > 0 && !sending.value && !reporting.value
+  () =>
+    question.value.trim().length > 0 &&
+    !sending.value &&
+    !reporting.value &&
+    !rollingOver.value
 )
 const serviceText = computed(() => {
   if (serviceOnline.value === true) {
@@ -683,6 +731,101 @@ async function loadRuleOptions() {
   }
 }
 
+/**
+ * 模型列表：管理员在「管理控制台 → 模型配置」维护，普通用户只能切换自己使用的模型。
+ */
+async function loadModelOptions() {
+  if (!currentUser.value) {
+    modelOptions.value = []
+    selectedModelId.value = null
+    modelError.value = ''
+    return
+  }
+  loadingModels.value = true
+  modelError.value = ''
+  try {
+    applyModelOptions(await fetchModelOptions())
+    await refreshModelContext()
+  } catch (error) {
+    modelOptions.value = []
+    selectedModelId.value = null
+    if (error.status !== 401) {
+      modelError.value = `模型列表加载失败：${error.message}`
+    }
+  } finally {
+    loadingModels.value = false
+  }
+}
+
+function applyModelOptions(data) {
+  modelOptions.value = Array.isArray(data) ? data.filter((model) => model && model.id != null) : []
+  const current = modelOptions.value.find((model) => model.selected)
+  selectedModelId.value = current ? current.id : null
+}
+
+/**
+ * 把后端返回的模型上下文上限写回当前功能；切换模型后立即生效。
+ */
+function applyModelContext(context) {
+  if (!context) {
+    return
+  }
+  const limit = Number(context.inputLimit)
+  if (Number.isFinite(limit) && limit > 0) {
+    if (isReportMode.value) {
+      reportInputLimit.value = limit
+    } else {
+      chatInputLimit.value = limit
+    }
+  }
+  const ratio = Number(context.warnRatio)
+  if (Number.isFinite(ratio) && ratio > 0 && ratio < 1) {
+    contextWarnRatio.value = ratio
+  }
+  // 新模型的窗口可能更小：允许对当前会话重新提示一次。
+  contextWarnedConversationId.value = ''
+}
+
+async function refreshModelContext() {
+  if (!currentUser.value) {
+    return
+  }
+  try {
+    applyModelContext(
+      await fetchModelContext(isReportMode.value ? FEATURE.report : FEATURE.chat)
+    )
+  } catch (error) {
+    // 上限刷新失败不阻塞模型切换；下一次问答响应仍会带回 inputLimit。
+    if (error.status !== 401) {
+      console.warn('刷新模型上下文上限失败:', error.message)
+    }
+  }
+}
+
+async function handleModelChange(value) {
+  if (savingModel.value) {
+    return
+  }
+  const previous = modelOptions.value.find((model) => model.selected)?.id ?? null
+  if (value === previous) {
+    return
+  }
+  savingModel.value = true
+  try {
+    applyModelOptions(await updateModelPreference(value ?? null))
+    modelError.value = ''
+    await refreshModelContext()
+    ElMessage.success('已切换模型')
+  } catch (error) {
+    selectedModelId.value = previous
+    if (error.status !== 401) {
+      ElMessage.error(`切换模型失败：${error.message}`)
+    }
+  } finally {
+    savingModel.value = false
+  }
+}
+
 function toggleAllRules() {
   selectedRuleIds.value = allRulesSelected.value
     ? []
@@ -692,38 +835,60 @@ function toggleAllRules() {
 function toggleRuleMode() {
   ruleMode.value = !ruleMode.value
   if (ruleMode.value) {
-    adminMode.value = false
-    dataSourceMode.value = false
+    consoleMode.value = false
   } else {
-    loadRuleOptions()
+    refreshWorkspace()
   }
 }
 
-function toggleAdminMode() {
-  adminMode.value = !adminMode.value
-  if (adminMode.value) {
-    dataSourceMode.value = false
+/**
+ * 管理控制台修改用户 / 数据源 / 模型 / 统计规则后返回主页时，
+ * 重新拉取数据源、模型、历史与模板，避免界面继续显示旧配置。
+ */
+async function refreshWorkspace() {
+  if (!currentUser.value) {
+    return
+  }
+  await loadBootstrap()
+  await Promise.all([
+    loadHistory(),
+    loadModelOptions(),
+    isReportMode.value ? loadReportTemplates() : Promise.resolve()
+  ])
+}
+
+/**
+ * 打开/关闭管理控制台：用户、数据源、模型、统计规则集中在同一个页面的多标签中。
+ */
+function toggleConsole() {
+  consoleMode.value = !consoleMode.value
+  if (consoleMode.value) {
+    consoleTab.value = 'users'
     ruleMode.value = false
+  } else {
+    refreshWorkspace()
   }
 }
 
-function toggleDataSourceMode() {
-  dataSourceMode.value = !dataSourceMode.value
-  if (dataSourceMode.value) {
-    adminMode.value = false
-    ruleMode.value = false
-  }
+async function closeConsole() {
+  consoleMode.value = false
+  await refreshWorkspace()
 }
 
 function openRuleManager() {
-  adminMode.value = false
-  dataSourceMode.value = false
+  if (isAdmin.value) {
+    consoleTab.value = 'rules'
+    consoleMode.value = true
+    ruleMode.value = false
+    return
+  }
+  consoleMode.value = false
   ruleMode.value = true
 }
 
 function handleRulePanelClose() {
   ruleMode.value = false
-  loadRuleOptions()
+  refreshWorkspace()
 }
 
 function handleRulesChanged() {
@@ -838,6 +1003,9 @@ function resetConversationState() {
   reportTemplate.value = null
   reportInputChars.value = 0
   reportInputLimit.value = 0
+  chatInputChars.value = 0
+  chatInputLimit.value = 0
+  contextWarnedConversationId.value = ''
   reporting.value = false
   uploadingTemplate.value = false
 }
@@ -863,7 +1031,10 @@ function resetActiveConversation() {
   } else {
     conversationId.value = ''
     writeStorage(STORAGE_KEYS.conversationId, '')
+    chatInputChars.value = 0
+    chatInputLimit.value = 0
   }
+  contextWarnedConversationId.value = ''
 }
 
 /**
@@ -880,8 +1051,7 @@ async function switchFeature(feature) {
   }
   activeFeature.value = next
   writeStorage(STORAGE_KEYS.feature, FEATURE[next])
-  adminMode.value = false
-  dataSourceMode.value = false
+  consoleMode.value = false
   ruleMode.value = false
   messages.value = []
   pageError.value = ''
@@ -889,7 +1059,11 @@ async function switchFeature(feature) {
   reportTemplate.value = null
   reportInputChars.value = 0
   reportInputLimit.value = 0
+  chatInputChars.value = 0
+  chatInputLimit.value = 0
+  contextWarnedConversationId.value = ''
   await loadHistory()
+  await refreshModelContext()
   if (next === 'report') {
     await loadReportTemplates()
     if (reportConversationId.value) {
@@ -1025,6 +1199,25 @@ async function restoreConversation(targetId, { silent = false } = {}) {
     } else {
       conversationId.value = nextId
       writeStorage(STORAGE_KEYS.conversationId, nextId)
+      chatInputChars.value = Number(detail && detail.inputChars) || 0
+      chatInputLimit.value = Number(detail && detail.inputLimit) || 0
+    }
+    const restoredRatio = Number(detail && detail.warnRatio)
+    if (Number.isFinite(restoredRatio) && restoredRatio > 0 && restoredRatio < 1) {
+      contextWarnRatio.value = restoredRatio
+    }
+    contextWarnedConversationId.value = ''
+    // 续接会话还没有消息时，把上一会话摘要作为本地提示展示（不落库）。
+    if (detail && detail.contextSummary && !messages.value.length) {
+      messages.value.push({
+        id: nextMessageId(),
+        role: 'assistant',
+        response: {
+          answer: '### 上一会话摘要\n\n' + detail.contextSummary
+        },
+        streaming: false,
+        time: new Date().toISOString()
+      })
     }
     if (detail && detail.datasourceKey) {
       selectedDatabase.value = detail.datasourceKey
@@ -1034,6 +1227,8 @@ async function restoreConversation(targetId, { silent = false } = {}) {
     if (!silent) {
       ElMessage.success(isReportMode.value ? '已恢复报表会话' : '已恢复历史对话')
     }
+    // 恢复历史会话后，如果已接近当前模型的上下文上限，也给出一次新建会话提示。
+    scheduleContextCheck()
   } catch (error) {
     if (error.status === 404) {
       historyList.value = historyList.value.filter(
@@ -1095,6 +1290,7 @@ async function loadWorkspace() {
     return
   }
   await loadHistory()
+  await loadModelOptions()
   if (isReportMode.value) {
     await loadReportTemplates()
   }
@@ -1106,8 +1302,7 @@ async function loadWorkspace() {
 
 async function handleAuthenticated(user) {
   authChecking.value = false
-  adminMode.value = false
-  dataSourceMode.value = false
+  consoleMode.value = false
   ruleMode.value = false
   resetRuleSelection()
   if (user) {
@@ -1136,13 +1331,15 @@ async function handleLogout() {
   } finally {
     clearToken()
     currentUser.value = null
-    adminMode.value = false
-    dataSourceMode.value = false
+    consoleMode.value = false
     ruleMode.value = false
     resetRuleSelection()
     resetConversationState()
     historyList.value = []
     databases.value = []
+    modelOptions.value = []
+    selectedModelId.value = null
+    modelError.value = ''
     selectedDatabase.value = ''
     writeStorage(STORAGE_KEYS.database, '')
     serviceOnline.value = null
@@ -1158,13 +1355,15 @@ function handleUnauthorized() {
   currentUser.value = null
   authChecking.value = false
   loggingOut.value = false
-  adminMode.value = false
-  dataSourceMode.value = false
+  consoleMode.value = false
   ruleMode.value = false
   resetRuleSelection()
   resetConversationState()
   historyList.value = []
   databases.value = []
+  modelOptions.value = []
+  selectedModelId.value = null
+  modelError.value = ''
   selectedDatabase.value = ''
   writeStorage(STORAGE_KEYS.database, '')
   serviceOnline.value = null
@@ -1184,15 +1383,6 @@ async function bootstrapAuth() {
   } finally {
     authChecking.value = false
   }
-}
-
-function useExample(example) {
-  question.value = example
-  nextTick(() => {
-    if (composerRef.value && typeof composerRef.value.focus === 'function') {
-      composerRef.value.focus()
-    }
-  })
 }
 
 function handleKeydown(event) {
@@ -1352,9 +1542,11 @@ async function handleSend() {
       // 极端竞态：点击“停止”的瞬间后端其实已完成，此时按正常完成展示。
       message.stopped = false
     }
+    applyContextUsage(response)
     serviceOnline.value = true
     // 后端已落库，刷新历史列表让新会话/标题立即出现。
     loadHistory()
+    scheduleContextCheck()
   } catch (error) {
     const message = messages.value[assistantIndex]
     if (error && error.code === 'STOPPED') {
@@ -1380,6 +1572,239 @@ async function handleSend() {
     sending.value = false
     cancelScheduledScroll()
     await scrollToBottom()
+  }
+}
+
+/**
+ * 把后端返回的上下文占用写回当前功能：数据问答与智能报表分别维护。
+ */
+function applyContextUsage(response) {
+  if (!response) {
+    return
+  }
+  const chars = Number(response.inputChars)
+  const limit = Number(response.inputLimit)
+  const ratio = Number(response.warnRatio)
+  if (isReportMode.value) {
+    if (Number.isFinite(chars)) reportInputChars.value = chars
+    if (Number.isFinite(limit)) reportInputLimit.value = limit
+  } else {
+    if (Number.isFinite(chars)) chatInputChars.value = chars
+    if (Number.isFinite(limit)) chatInputLimit.value = limit
+  }
+  if (Number.isFinite(ratio) && ratio > 0 && ratio < 1) {
+    contextWarnRatio.value = ratio
+  }
+}
+
+function scheduleContextCheck() {
+  // 等本轮发送状态释放后再弹框，避免与“发送/停止”按钮状态冲突。
+  setTimeout(() => {
+    maybePromptContextRollover()
+  }, 0)
+}
+
+/**
+ * 记录续接完成后需要自动补发的内容。
+ *
+ * <p>用户可能是在输入框里敲了追问、也可能是报表因 INPUT_LIMIT 被拒绝的那条问题；
+ * 新建会话成功后自动补发，避免用户重新输入。</p>
+ */
+function schedulePendingQuestion(feature, text) {
+  const value = String(text || '').trim()
+  if (!value) {
+    return
+  }
+  pendingQuestion.value = { feature, text: value }
+  // 等当前发送/续接逻辑的 finally 释放状态后再自动发送
+  setTimeout(() => {
+    void flushPendingQuestion()
+  }, 0)
+}
+
+async function flushPendingQuestion() {
+  const pending = pendingQuestion.value
+  if (!pending) {
+    return
+  }
+  if (rollingOver.value || sending.value || reporting.value) {
+    // 极少数情况下仍处于上一轮收尾，稍后重试；超过 5 秒则放弃，文本仍保留在输入框
+    if (pendingFlushRetry < 25) {
+      pendingFlushRetry += 1
+      setTimeout(() => {
+        void flushPendingQuestion()
+      }, 200)
+    } else {
+      pendingFlushRetry = 0
+      pendingQuestion.value = null
+    }
+    return
+  }
+  pendingFlushRetry = 0
+  pendingQuestion.value = null
+  if (pending.feature !== activeFeature.value) {
+    return
+  }
+  const draft = question.value
+  question.value = pending.text
+  await nextTick()
+  try {
+    if (pending.feature === 'report') {
+      await handleReportMessage()
+    } else {
+      await handleSend()
+    }
+  } finally {
+    // 补发期间用户可能又输入了新草稿，避免被清空覆盖
+    if (draft && draft.trim() !== pending.text && !question.value) {
+      question.value = draft
+    }
+  }
+}
+
+/**
+ * 创建续接会话，并在成功后自动补发提交前已经输入的内容。
+ */
+async function handleContextRolloverWithPending() {
+  const pendingText = question.value.trim()
+  const feature = isReportMode.value ? 'report' : 'chat'
+  const result = await handleContextRollover()
+  if (result && pendingText) {
+    schedulePendingQuestion(feature, pendingText)
+  }
+}
+
+/**
+ * 上下文达到模型上限比例时提示用户：确认后新建同类型会话并带入摘要。
+ */
+async function maybePromptContextRollover() {
+  if (rollingOver.value || sending.value || reporting.value) {
+    return
+  }
+  const chars = activeInputChars.value
+  const limit = activeInputLimit.value
+  const conversation = activeConversationId.value
+  if (!conversation || !limit || limit <= 0 || chars <= 0) {
+    return
+  }
+  const ratio = contextWarnRatio.value > 0 ? contextWarnRatio.value : 0.75
+  if (chars / limit < ratio) {
+    return
+  }
+  if (contextWarnedConversationId.value === conversation) {
+    return
+  }
+  // 同一会话只提示一次；用户选择“继续当前会话”后不再打扰。
+  contextWarnedConversationId.value = conversation
+  const draft = question.value.trim()
+  try {
+    await ElMessageBox.confirm(
+      `当前会话已使用模型上下文的约 ${contextPercent.value}%（${chars} / ${limit} 字符），` +
+        '继续追问可能超过所选模型的输入上限。是否创建新会话，并自动把当前对话摘要带入？' +
+        (draft ? ' 创建完成后会自动发送输入框中的内容。' : ''),
+      '上下文即将达到上限',
+      {
+        type: 'warning',
+        confirmButtonText: draft ? '创建新会话并继续' : '创建新会话',
+        cancelButtonText: '继续当前会话',
+        distinguishCancelAndClose: true
+      }
+    )
+  } catch (error) {
+    return
+  }
+  await handleContextRolloverWithPending()
+}
+
+/**
+ * 调用后端创建续接会话：新会话 ID、摘要、数据源/规则与报表模板都由后端返回。
+ */
+async function handleContextRollover() {
+  const sourceId = activeConversationId.value
+  if (!sourceId || rollingOver.value) {
+    return null
+  }
+  rollingOver.value = true
+  try {
+    // 摘要由模型生成，可能耗时几十秒：立即给出全屏加载反馈，避免用户以为点击无效。
+    rolloverLoading = ElLoading.service({
+      lock: true,
+      text: '正在创建续接会话并压缩上下文，请稍候（请勿刷新页面）…',
+      background: 'rgba(255, 255, 255, 0.72)'
+    })
+    const result = await rolloverConversation({
+      conversationId: sourceId,
+      featureType: isReportMode.value ? FEATURE.report : FEATURE.chat,
+      database: selectedDatabase.value,
+      ruleIds: selectedDatabase.value ? [...selectedRuleIds.value] : []
+    })
+    if (!result || !result.conversationId) {
+      throw new Error('后端未返回新会话 ID')
+    }
+    if (isReportMode.value) {
+      reportConversationId.value = result.conversationId
+      writeStorage(STORAGE_KEYS.reportConversationId, result.conversationId)
+      reportTemplate.value = result.template || reportTemplate.value
+      reportInputChars.value = 0
+      const limit = Number(result.inputLimit)
+      if (Number.isFinite(limit) && limit > 0) {
+        reportInputLimit.value = limit
+      }
+    } else {
+      conversationId.value = result.conversationId
+      writeStorage(STORAGE_KEYS.conversationId, result.conversationId)
+      chatInputChars.value = 0
+      const limit = Number(result.inputLimit)
+      if (Number.isFinite(limit) && limit > 0) {
+        chatInputLimit.value = limit
+      }
+    }
+    const ratio = Number(result.warnRatio)
+    if (Number.isFinite(ratio) && ratio > 0 && ratio < 1) {
+      contextWarnRatio.value = ratio
+    }
+    if (result.database) {
+      selectedDatabase.value = result.database
+      writeStorage(STORAGE_KEYS.database, result.database)
+    }
+    if (Array.isArray(result.ruleIds)) {
+      selectedRuleIds.value = [...result.ruleIds]
+    }
+    contextWarnedConversationId.value = ''
+    pageError.value = ''
+    messages.value = []
+    if (result.summary) {
+      messages.value.push({
+        id: nextMessageId(),
+        role: 'assistant',
+        response: {
+          answer:
+            '### 已创建新会话\n\n' +
+            `会话 ID：\`${result.conversationId}\`\n\n` +
+            '以下内容已压缩为新会话上下文：\n\n' +
+            result.summary
+        },
+        streaming: false,
+        time: new Date().toISOString()
+      })
+    }
+    await loadHistory()
+    if (isReportMode.value) {
+      await loadReportTemplates()
+    }
+    ElMessage.success('已创建新会话，并带入上一会话摘要')
+    return result
+  } catch (error) {
+    if (error.status !== 401) {
+      ElMessage.error(`创建新会话失败：${error.message}`)
+    }
+    return null
+  } finally {
+    if (rolloverLoading) {
+      rolloverLoading.close()
+      rolloverLoading = null
+    }
+    rollingOver.value = false
   }
 }
 
@@ -1523,12 +1948,7 @@ async function handleReportMessage() {
     if (response && response.template) {
       reportTemplate.value = response.template
     }
-    if (response && Number.isFinite(response.inputChars)) {
-      reportInputChars.value = response.inputChars
-    }
-    if (response && Number.isFinite(response.inputLimit)) {
-      reportInputLimit.value = response.inputLimit
-    }
+    applyContextUsage(response)
     const message = messages.value[assistantIndex]
     if (message) {
       message.reasoning = (response && response.reasoning) || ''
@@ -1541,6 +1961,7 @@ async function handleReportMessage() {
     serviceOnline.value = true
     await loadHistory()
     await loadReportTemplates()
+    scheduleContextCheck()
   } catch (error) {
     const message = messages.value[assistantIndex]
     if (error && error.code === 'STOPPED') {
@@ -1561,12 +1982,35 @@ async function handleReportMessage() {
         status: error.status || 0
       }
     }
+    if (error.code === 'INPUT_LIMIT' && /单轮/.test(error.message || '')) {
+      // 单轮需求本身超限，新建会话也无法解决：保留问题，让用户精简后重试。
+      question.value = text
+      pageError.value = error.message || '本轮报表输入超出模型单轮上限，请精简需求'
+      ElMessage.warning('本轮需求过长，请精简后重试')
+      return
+    }
     if (error.code === 'INPUT_LIMIT') {
-      // 累计输入达到模型上限：提示新建会话并重新上传模板
-      pageError.value =
-        error.message ||
-        '当前报表会话已达到模型输入上限，请新建会话并重新上传模板。'
-      ElMessage.warning('当前会话已达模型输入上限，请新建会话并重新上传模板')
+      // 保留本轮已提交的问题：续接成功后自动补发，避免用户重新输入。
+      question.value = text
+      // 累计输入达到模型上限：让用户选择是否立即新建会话（自动复用模板 + 摘要）。
+      try {
+        await ElMessageBox.confirm(
+          (error.message || '当前报表会话已达到模型输入上限。') +
+            ' 是否创建新会话？新会话会自动复用同一个 Excel 模板，并带入上一会话摘要，' +
+            '创建完成后会自动重新提交刚才的问题。',
+          '报表上下文已达上限',
+          {
+            type: 'warning',
+            confirmButtonText: '创建新会话并继续',
+            cancelButtonText: '取消',
+            distinguishCancelAndClose: true
+          }
+        )
+      } catch (confirmError) {
+        ElMessage.warning('当前会话已达模型输入上限，请创建新会话后继续')
+        return
+      }
+      await handleContextRolloverWithPending()
     }
     if (error.code === 'NETWORK_ERROR' || error.code === 'TIMEOUT') {
       serviceOnline.value = false
@@ -1664,6 +2108,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   stopOnUnload()
   cancelScheduledScroll()
+  if (rolloverLoading) {
+    rolloverLoading.close()
+    rolloverLoading = null
+  }
   window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized)
   window.removeEventListener('beforeunload', stopOnUnload)
 })

@@ -148,8 +148,11 @@ class QueryExecutorTest {
         Class<?>[] recoverParameters = recover.getParameterTypes();
         assertEquals(1 + execute.getParameterCount(), recoverParameters.length,
                 "@Recover 参数个数必须是 1(异常) + 原方法参数个数");
-        assertTrue(Arrays.asList(retryable.include()).contains(recoverParameters[0]),
-                "@Recover 第一个参数必须是 @Retryable.include 中声明的异常类型");
+        assertTrue(recoverParameters[0].isAssignableFrom(RecoverableDataAccessException.class),
+                "@Recover 第一个参数必须能接收 @Retryable.include 中的异常类型");
+        assertTrue(recoverParameters[0].isAssignableFrom(SqlExecutionException.class),
+                "@Recover 必须同时接收非瞬时异常，避免被包装成 "
+                        + "ExhaustedRetryException(Cannot locate recovery method)");
         assertEquals(Arrays.asList(execute.getParameterTypes()),
                 Arrays.asList(Arrays.copyOfRange(recoverParameters, 1, recoverParameters.length)),
                 "@Recover 其余参数必须与原方法参数类型、顺序完全一致");
@@ -166,6 +169,22 @@ class QueryExecutorTest {
 
         assertSame(failure, thrown.getCause());
         assertTrue(thrown.getMessage().contains("重试后仍然失败"));
+    }
+
+    /**
+     * 非瞬时异常（如模型生成的 SQL 字段不存在）不重试，必须原样抛出，
+     * 不能被 Spring Retry 的恢复回调包装成 "Cannot locate recovery method"。
+     */
+    @Test
+    void recoverRethrowsNonTransientSqlError() {
+        SqlExecutionException failure = new SqlExecutionException(
+                "模型生成的 SQL 执行失败（可能是模型规划错误）: Column not found",
+                new SQLException("Column not found", "42122"));
+
+        SqlExecutionException thrown = assertThrows(SqlExecutionException.class,
+                () -> queryExecutor.recover(failure, 1L, "demo", "SELECT bad_column FROM demo_customer"));
+
+        assertSame(failure, thrown);
     }
 }
 

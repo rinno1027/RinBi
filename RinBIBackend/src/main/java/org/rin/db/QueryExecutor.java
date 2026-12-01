@@ -2,6 +2,7 @@ package org.rin.db;
 
 import org.rin.config.AgentProperties;
 import org.rin.exception.ChatCancelledException;
+import org.rin.model.ModelContext;
 import org.rin.task.ChatTask;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +49,11 @@ public class QueryExecutor {
     @Autowired
     private SqlGuard sqlGuard;
 
+    /**
+     * 只对瞬时连接异常做重试：{@link #execute} 内部把 08/40/HYT00/57014 等瞬时 SQLState
+     * 包装成 {@link RecoverableDataAccessException}；SQL 语法/字段错误等非瞬时异常直接抛出，
+     * 不进入重试，也不会被恢复回调包装成 "Cannot locate recovery method"。
+     */
     @Retryable(
             include = {RecoverableDataAccessException.class},
             maxAttemptsExpression = "${agent.sql.retry-max-attempts:3}",
@@ -73,6 +79,9 @@ public class QueryExecutor {
         DataSourceDefinition definition = databaseRegistry.requireOwned(userId, databaseKey);
         String resolvedKey = definition.getKey();
         DataSource dataSource = databaseRegistry.getDataSource(definition);
+        // 打印模型生成并即将执行的 SQL，带上用户与模型信息，便于按用户/模型追踪。
+        log.info("模型执行 SQL: userId={}, model={}, database={}, sql={}",
+                userId, ModelContext.describeCurrent(), resolvedKey, sql);
         try (Connection connection = dataSource.getConnection()) {
             setReadOnly(connection);
             try (Statement statement = connection.createStatement()) {
@@ -97,12 +106,15 @@ public class QueryExecutor {
                 throw new ChatCancelledException();
             }
             if (isRecoverable(e)) {
-                log.warn("数据库查询出现瞬时异常，将按配置重试: database={}, sqlState={}, error={}",
-                        resolvedKey, e.getSQLState(), safeMessage(e));
+                log.warn("数据库查询出现瞬时异常，将按配置重试: userId={}, model={}, "
+                                + "database={}, sqlState={}, error={}",
+                        userId, ModelContext.describeCurrent(), resolvedKey, e.getSQLState(), safeMessage(e));
                 throw new RecoverableDataAccessException("数据库连接/查询瞬时失败: " + safeMessage(e), e);
             }
-            log.error("数据库查询失败: database={}, sql={}", resolvedKey, sql, e);
-            throw new SqlExecutionException("数据库查询失败: " + safeMessage(e), e);
+            log.error("模型生成的 SQL 执行失败(非瞬时异常): userId={}, model={}, database={}, sql={}",
+                    userId, ModelContext.describeCurrent(), resolvedKey, sql, e);
+            throw new SqlExecutionException(
+                    "模型生成的 SQL 执行失败（可能是模型规划错误，如表/字段不存在或语法不正确）", e);
         }
     }
 
@@ -295,11 +307,21 @@ public class QueryExecutor {
      * 真正导致查询失败的数据库异常会被完全掩盖。</p>
      */
     @Recover
-    public QueryResult recover(RecoverableDataAccessException e, Long userId, String databaseKey,
-                               String rawSql) {
-        log.error("数据库查询重试后仍然失败: userId={}, database={}, sql={}",
-                userId, databaseKey, rawSql, e);
-        throw new SqlExecutionException("数据库查询重试失败", e);
+    public QueryResult recover(Exception e, Long userId, String databaseKey, String rawSql) {
+        // Spring Retry 在「异常不可重试」时也会进入恢复回调。
+        // 非瞬时异常（SQL 语法/字段错误、安全校验失败等）必须原样抛出，
+        // 否则会被包装成 ExhaustedRetryException("Cannot locate recovery method")，掩盖真实错误。
+        if (!(e instanceof RecoverableDataAccessException)) {
+            if (e instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new SqlExecutionException("模型生成的 SQL 执行失败: " + safeMessage(e), e);
+        }
+        log.error("数据库查询重试后仍然失败(疑似瞬时连接异常): userId={}, model={}, "
+                        + "database={}, sql={}",
+                userId, ModelContext.describeCurrent(), databaseKey, rawSql, e);
+        throw new SqlExecutionException(
+                "数据库查询在重试后仍然失败（疑似数据库连接异常），请稍后重试", e);
     }
 
     private String safeMessage(Throwable throwable) {

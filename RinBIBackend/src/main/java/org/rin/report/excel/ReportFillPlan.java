@@ -38,6 +38,11 @@ public class ReportFillPlan {
          */
         private int col;
         private String value;
+        /**
+         * 模型给出的字段名（SQL 别名），用于在同一单元格里定位 {{占位符}}。
+         * 为空时按单元格内唯一的占位符替换。
+         */
+        private String placeholder;
     }
 
     @Data

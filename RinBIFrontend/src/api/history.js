@@ -30,3 +30,23 @@ export function deleteHistoryConversation(conversationId) {
     timeout: 10000
   })
 }
+
+/**
+ * 上下文接近模型上限时新建续接会话：把上一会话摘要压缩后带入新会话。
+ *
+ * 数据问答会复用数据源与统计规则；智能报表会同时复制同一个 Excel 模板。
+ *
+ * @param {object} payload
+ * @param {string} payload.conversationId 当前会话 ID
+ * @param {string} payload.featureType DATA_QA / REPORT
+ * @param {string} [payload.database] 新会话继续使用的数据源
+ * @param {Array<number>} [payload.ruleIds] 新会话继续使用的统计规则
+ */
+export function rolloverConversation(payload) {
+  return request('/api/conversations/rollover', {
+    method: 'POST',
+    body: payload,
+    // 摘要由模型生成，给足与普通对话同级的超时。
+    timeout: 180000
+  })
+}

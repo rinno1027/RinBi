@@ -1,32 +1,56 @@
 # RinBi
 
-**v2.0** · 智能报表引擎：上传 Excel 模板，用自然语言描述需求，后端自动生成只读 SQL、回填模板并返回可下载的报表文件。
+## v2.1 更新亮点
+
+| 能力 | 说明 |
+| --- | --- |
+| **模型配置集中管理** | 服务地址、模型名、API Key、temperature / topP / maxTokens 与上下文上限统一保存在元数据库 `llm_model`，管理员在「管理控制台 → 模型配置」维护；API Key 加密存储，用户可在侧栏切换自己使用的模型 |
+| **按模型的输入预算** | 不同模型可配置不同的 `context_window_chars`；未配置时按报表专属预算 / 全局预算回退，切换模型后前端立即刷新字符数上限 |
+| **上下文续接** | 会话达到 `agent.context.warn-ratio`（默认 75%）时提示新建会话；后端压缩摘要、复制报表模板、复用数据源与统计规则，前端显示全屏加载并自动补发原问题 |
+| **长对话更顺畅** | 摘要优先由模型生成，失败自动回退本地摘要；续接后输入预算归零，历史会话完整保留，用户无需重新输入 |
 
 English module docs: [Frontend](RinBIFrontend/README.en.md) | [Backend](RinBIBackend/README.en.md)
 
-这是一款基于 Spring Boot 的多数据源 LLM 查询分析 Agent。用户用自然语言提问，后端自动读取数据库 Schema、生成只读 SQL、经过安全校验后执行，并返回 Markdown 分析结果与结构化数据表格。**独创智能报表引擎**，告别繁琐的报表功能开发与数据库适配。用户编辑好excel模板上传并输入要求，后端自动生成excel报表文件，支持多轮对话调整。前端位于同级 `RinBIFrontend` 仓库。
+RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent：
+- **数据问答**：用户用自然语言提问，后端自动读取数据库 Schema、生成只读 SQL、经过安全校验后执行，并返回 Markdown 分析结果与结构化数据表格。实测本地部署7B参数的deepseek-r1已经可以实现基本的分析功能，数据越复杂对模型的要求就越高。
+- **智能报表**：**独创智能报表引擎**，上传 Excel 模板后即可用自然语言生成并多轮调整报表文件，告别繁琐的报表功能开发与数据库适配。该功能对模型的起点能力要求较高，建议选择常规大模型。
+
 安全定位：这是一个**只读分析助手**，不是通用 SQL 执行器。所有查询都必须经过 `SqlGuard`，非 `SELECT` / `WITH ... SELECT` 语句会被拒绝。
 
 ## 为什么开发这个agent
+
 作者本人觉得AI最擅长的事情其实还是对已知的数据做计算和分析，我要做的就是规划设计并划定安全边界，然后让AI在这个范围内发挥它的特长。由于资源有限作者没有对所有类型的数据库逐一测试，只测试了三种通用开源（mysql,postgresql,h2）的数据库。分析结果的准确度主要看模型的能力，支持连接Ollama本地模型。
 
 ## 功能特性
 
-- **自然语言问答**：基于 LangChain4j + OpenAI 兼容协议，可对接 DeepSeek、Qwen、OpenAI 等模型。
-- **用户登录与数据隔离**：`PBKDF2-SHA256` 密码哈希、不透明 Bearer token；用户只能访问已授权的数据源和历史会话。
-- **注册审批与管理员权限**：新用户可自助提交注册申请（`status=2`），管理员审批通过后才能登录；禁用账号会立即吊销其在线 token。只有 `ADMIN` 可以访问 `/api/admin/**`。
-- **全局数据源 + 按用户授权**：连接配置统一保存在 `rinbidb.data_source`，用户访问权限保存在 `rinbidb.user_data_source` 中间表；支持 H2 / MySQL / PostgreSQL 等，密码使用 AES-GCM 加密后落库。管理员先配置数据源，再在授权弹框中勾选可访问用户，连接池按配置版本自动重建。
-- **只读安全校验**：JSqlParser 解析，拒绝写操作、多语句、危险函数与系统表访问；执行层再次校验。
-- **资源保护**：最大行数、结果字符数、查询超时、Schema 字符数、模型整理数据量均有上限。
-- **会话记忆与历史**：会话上下文按用户 + `conversationId` 隔离；每轮问答持久化到 `chat_conversation` / `chat_message`，服务重启后可从历史恢复并继续追问。
-- **结构化结果**：响应同时包含 `answer`（Markdown）与 `table`（列/行），前端可渲染表格、分页、SQL 追溯。
+### 高效
+
+- **自然语言问答**：基于 LangChain4j + OpenAI 兼容协议，可对接 DeepSeek、Qwen、OpenAI 与本地 Ollama；SSE 实时输出思考过程与答案。
+- **模型配置集中管理（v2.1）**：服务地址、模型名、API Key、temperature / topP / maxTokens 与上下文上限 `context_window_chars` 统一保存在 `llm_model`，管理员在「管理控制台 → 模型配置」维护；用户在侧栏切换模型，未选择时跟随全局默认，模型停用或删除后自动回退。
+- **上下文管理与续接（v2.1）**：按当前模型的上下文窗口计算会话预算；达到 `agent.context.warn-ratio`（默认 75%）时提示新建会话，后端压缩摘要、复制报表模板、复用数据源与统计规则；前端显示全屏加载并自动补发原问题，切换模型后立即刷新字符数上限。
+- **智能报表**：上传 `.xlsx` / `.xls` 模板后，用自然语言生成或调整报表；Apache POI 解析模板，模型返回“SQL 别名 → 单元格/表格区域”计划，后端校验后执行只读 SQL 并回填，每轮输出新的 Excel 文件。
+- **结构化结果与图表**：响应包含 `answer`（Markdown）、`table`（列/行）与最多 4 个受约束 `charts`；前端渲染表格、分页、SQL 追溯与响应式 ECharts 图表。
 - **业务化输出**：查询结果的列名优先使用数据库表/字段注释；模型答案、思考过程、图表标题中的真实表名/字段名会被替换为业务名称，SSE 分片同样在服务端完成替换。
-- **多图表可视化**：模型可在答案末尾给出多个受约束的 `chart` 代码块，后端逐个校验列名与数值类型后转换为 `charts`（最多 4 个）；前端用 ECharts 按 `table` 数据渲染柱状图、折线图、饼图或散点图，并以响应式网格并排展示，不执行模型输出的 HTML/JS。
-- **统计规则（业务口径）**：按数据源维护可复用的计算公式与业务约束，拥有该数据源权限的登录用户都能查看，并在提问时勾选需要遵循的规则；规则会以 JSON 注入查询规划提示词，约束过滤、连接、时间窗口、去重与聚合口径。规则代码全局唯一，仅管理员可新增、修改、删除，单次最多注入 50 条。
-- **智能报表（v2.0）**：上传 `.xlsx` / `.xls` 模板后，模板文件与生成的报表一样保存到服务器（元信息写入 `report_template`），并创建独立的「智能报表」会话。后端用 Apache POI 解析工作表、表头、合并单元格与 `{{占位符}}`，把模板结构、数据库 Schema、历史需求与上一轮取数计划一起交给模型；模型返回“SQL 别名 → 单元格/表格区域”的填充计划，后端再次校验工作表、坐标、列名与合并区域，仅通过 `QueryExecutor` 执行只读 SQL，再用 POI 回填并生成新的 Excel 文件。一个会话只允许导入一个模板，生成报表后可以继续在同一会话里用自然语言要求调整取数口径、数据源或统计规则，每轮都会输出新的报表；模板与报表文件均可由所属用户下载，会话累计输入达到上限时会提示新建会话并重新上传模板。
-- **两大功能分离**：数据问答与智能报表使用各自的会话 ID、历史列表与消息，互不干扰；`chat_conversation.feature_type` 区分 `DATA_QA` / `REPORT`，历史列表可分别拉取并恢复对应会话。
-- **演示数据**：首次启动为默认管理员自动创建 H2 内存演示库（客户、商品、订单），开箱即可体验。
-- **前端**：Vue 3 + Vite + Element Plus + ECharts，顶部可切换「数据问答」与「智能报表」两个功能（会话与历史互相独立），支持登录/注册、历史会话恢复/删除、数据源选择、统计规则管理与规则选择、模板上传/下载与报表多轮调整、Markdown、结果表格、图表、警告与错误展示、响应式布局；管理员入口分为「用户管理」和「数据源管理」两个独立页面，分别提供用户分页审批、数据源分页维护与用户授权勾选。
+- **统计规则（业务口径）**：按数据源维护可复用的计算公式与业务约束，拥有该数据源权限的登录用户都能查看，并在提问时勾选需要遵循的规则；规则以 JSON 注入查询规划提示词，约束过滤、连接、时间窗口、去重与聚合口径。规则代码全局唯一，仅管理员可新增、修改、删除，单次最多注入 50 条。
+- **双功能独立**：数据问答与智能报表使用各自的会话 ID、历史列表与消息，互不干扰；`chat_conversation.feature_type` 区分 `DATA_QA` / `REPORT`，历史列表可分别拉取并恢复对应会话。
+- **前端体验**：Vue 3 + Vite + Element Plus + ECharts，支持登录/注册、历史恢复/删除、模型切换、数据源与规则选择、模板上传/下载、Markdown、表格、图表、PDF 导出与响应式布局；管理控制台按用户 / 数据源 / 模型配置 / 统计规则四个标签组织。
+
+### 可靠
+
+- **数据源与授权**：连接配置统一保存在 `data_source`，用户权限保存在 `user_data_source`；支持 H2 / MySQL / PostgreSQL 等，连接池按配置版本自动重建，管理员修改后下一次查询生效。
+- **会话与历史持久化**：会话上下文按用户 + `conversationId` 隔离；每轮问答持久化到 `chat_conversation` / `chat_message`，服务重启后可从历史恢复并继续追问。
+- **模型与摘要兜底**：模型解析顺序为「用户偏好 → 全局默认 → 第一个启用模型」，停用或删除自动回退；摘要优先由模型生成，失败立即回退本地摘要，续接流程不因模型异常中断。
+- **资源与执行保护**：最大行数、结果字符数、查询超时、Schema 字符数、模型整理数据量、报表单轮/会话输入均有上限；瞬时数据库异常自动重试，执行层再次校验 SQL。
+- **报表链路可靠**：模板与报表文件持久化并记录归属；一个会话一个模板；续接时复制独立的模板记录与文件，删除任一会话不影响另一个；计划中的工作表、坐标、列名与合并区域都会校验。
+- **开箱即用**：首次启动幂等初始化管理员与 H2 演示库（客户、商品、订单），无需额外配置即可体验完整链路。
+
+### 安全
+
+- **身份与权限**：`PBKDF2-SHA256` 密码哈希、不透明 Bearer token；注册需管理员审批，禁用账号立即吊销在线 token；只有 `ADMIN` 可以访问 `/api/admin/**`，用户只能访问已授权的数据源和历史会话。
+- **只读 SQL 双重校验**：JSqlParser 解析后拒绝写操作、多语句、危险函数、文件导出与系统表访问；`QueryExecutor` 执行前再次校验，只允许单条 `SELECT` / `WITH ... SELECT`。
+- **敏感信息加密**：数据源密码与模型 API Key 均使用 AES-256-GCM 加密落库；模型接口只返回展示信息，不返回服务地址与密钥。
+- **输出安全**：图表只接受白名单字段，前端使用 DOMPurify 清洗 Markdown，不执行模型输出的 HTML/JS；请求/响应日志默认关闭，避免提示词与业务数据外泄。
+- **最小权限与隔离**：数据源、模板与报表文件均按 `user_id` 校验归属；下载路径必须位于存储根目录内；管理员配置权限与普通用户查询权限分离。
 
 ## 技术栈
 
@@ -53,7 +77,8 @@ RinBIBackend/
 │  ├─ auth/                  # 注册申请、登录、token、密码哈希、用户 Mapper
 │  ├─ config/                # AgentProperties、LLM、拦截器、启动初始化
 │  ├─ db/                    # 全局数据源注册、用户授权、Schema、SQL 校验、查询执行
-│  ├─ history/               # 历史会话与消息持久化
+│  ├─ history/               # 历史会话与消息持久化、上下文续接（摘要 + 新建会话）
+│  ├─ model/                 # 模型配置：llm_model 表、运行时快照、按用户解析与管理员接口
 │  ├─ report/                # 智能报表：模板存储与解析、计划校验、POI 回填、文件记录与下载
 │  ├─ rule/                  # 统计规则 CRUD、数据源权限校验、对话规则提示词注入
 │  ├─ security/              # 数据源密码 AES-GCM 加解密
@@ -64,7 +89,7 @@ RinBIBackend/
 │  ├─ application-dev.yml    # 元数据库、端口、日志与 Agent 配置
 │  ├─ db/rinbidb-schema.sql  # MySQL 8.0 幂等建表脚本
 │  ├─ db/demo.sql            # H2 演示数据（UTF-8）
-│  └─ prompts/               # 规划 / 结果整理系统提示词
+│  └─ prompts/               # 规划 / 结果整理 / 会话摘要系统提示词
 ├─ src/test/java/org/rin/    # 单元测试与接口流程测试
 ├─ docs/frontend-design.md   # 前端设计说明
 └─ pom.xml
@@ -130,15 +155,14 @@ ReportController ─► ReportService
 - Maven 3.6.3+（推荐 3.9.x；`maven-compiler-plugin` 3.14.1 要求 Maven ≥ 3.6.3）
 - MySQL 8.0（保存用户、数据源与历史会话；`createDatabaseIfNotExist=true` 会自动建库）
 - Node.js 14.16+（前端构建使用 Vite 2，兼容该版本）
-- 可访问的 LLM 服务；或本地 Ollama（可选）
+- 可访问的 LLM 服务；或本地 Ollama（可选）。模型地址与 API Key 在首次启动后由管理员在「管理控制台 → 模型配置」录入，不需要写进配置文件
 
 ### 1. 配置环境变量
 
-项目默认使用 DeepSeek 的 OpenAI 兼容接口，元数据库默认为 `localhost:3306/rinbidb`。启动前设置环境变量：
+模型地址、模型名与 API Key 不再写在配置文件里，而是保存在元数据库 `llm_model` 表（API Key 使用 AES-GCM 加密）。首次启动只需准备元数据库连接，登录后在「管理控制台 → 模型配置」新增模型即可：
 
 ```powershell
 # Windows PowerShell
-$env:LLM_API_KEY = "sk-你的密钥"
 $env:RINBI_DB_URL = "jdbc:mysql://localhost:3306/rinbidb?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
 $env:RINBI_DB_USERNAME = "root"
 $env:RINBI_DB_PASSWORD = "你的密码"
@@ -146,7 +170,6 @@ $env:RINBI_DB_PASSWORD = "你的密码"
 
 ```bash
 # Linux / macOS
-export LLM_API_KEY="sk-你的密钥"
 export RINBI_DB_USERNAME="root"
 export RINBI_DB_PASSWORD="你的密码"
 ```
@@ -155,22 +178,18 @@ export RINBI_DB_PASSWORD="你的密码"
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `LLM_API_KEY` | 配置文件内的开发密钥 | 模型 API Key；未配置时聊天接口会返回错误 |
 | `RINBI_DB_URL` | `jdbc:mysql://localhost:3306/rinbidb?...` | 元数据库 JDBC URL |
 | `RINBI_DB_USERNAME` | `root` | 元数据库账号 |
 | `RINBI_DB_PASSWORD` | `root123` | 元数据库密码 |
-| `RINBI_SECRET` | `rinbi-local-dev-secret` | 数据源密码 AES-GCM 加密密钥，生产必须覆盖 |
+| `RINBI_SECRET` | `rinbi-local-dev-secret` | 数据源密码与模型 API Key 的 AES-GCM 加密密钥，生产必须覆盖；更换后旧密文无法解密，需要重新录入 |
 | `RINBI_TOKEN_TTL_MINUTES` | `720` | 登录 token 有效期（分钟） |
 | `RINBI_BOOTSTRAP_ENABLED` | `true` | 是否初始化默认管理员与演示数据源 |
 | `RINBI_ADMIN_USERNAME` | `admin` | 默认管理员用户名 |
 | `RINBI_ADMIN_PASSWORD` | `admin123` | 默认管理员初始密码，部署后请立即修改 |
-| `LLM_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容接口地址 |
-| `LLM_MODEL_NAME` | `deepseek-flash` | 模型名称 |
-| `LLM_REASONING_MODEL_NAME` | `deepseek-flash` | 结果整理阶段使用的模型；留空回退到 `LLM_MODEL_NAME` |
-| `LLM_THINKING_TYPE` | `enabled` | 请求体 `thinking.type`（DeepSeek 支持 `enabled` / `disabled`）；留空不下发 |
-| `LLM_REASONING_EFFORT` | 空 | 请求体 `reasoning_effort`（DeepSeek 支持 `low` / `high` / `max`）；留空不下发 |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | 本地 Ollama 地址 |
-| `OLLAMA_MODEL_NAME` | `qwen2.5:7b` | 本地 Ollama 模型 |
+
+> 数据库中没有可用模型时，问答与报表接口会返回明确的“缺少模型配置”错误。用管理员账号登录后到「管理控制台 → 模型配置」新增模型（例如 DeepSeek：服务地址 `https://api.deepseek.com`、对话模型名 `deepseek-chat`、填写 API Key），第一个模型会自动成为全局默认模型，普通用户即可在侧栏选择它。
+>
+> 旧的 `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL_NAME` / `LLM_THINKING_TYPE` / `LLM_REASONING_EFFORT` / `OLLAMA_*` 环境变量已不再生效；只有在显式设置 `agent.llm.base-url` 时，后端才会额外注册一套来自 `application*.yml` 的兜底模型（供离线调试与单元测试使用）。
 
 ### 2. 启动后端
 
@@ -254,35 +273,44 @@ curl -X POST http://localhost:8080/api/agent/conversations/<conversationId>/stop
 
 主配置位于 `src/main/resources/application.yml`，配置前缀为 `agent`。
 
-### 模型
+### 模型配置（元数据库 `llm_model`）
+
+模型配置不在 `application.yml` 中，而是保存在元数据库的 `llm_model` 表，由管理员在「管理控制台 → 模型配置」维护，API Key 使用 AES-GCM 加密后落库。同一份配置对所有用户生效，运行时的解析顺序为「用户选择的模型 → 全局默认模型 → 第一个启用中的模型」；用户偏好指向已停用或已删除的模型时自动回退到默认模型，删除模型会同时清空引用它的用户偏好。
+
+| 字段 | 说明 |
+| --- | --- |
+| `model_key` / `name` | 全局唯一标识（仅字母、数字、下划线、短横线）与前端展示名称 |
+| `provider` | `openai-compatible`（DeepSeek / Qwen / OpenAI 等）或 `ollama` |
+| `base_url` / `model_name` | 服务根地址与普通对话模型名 |
+| `reasoning_model_name` | 结果整理（推理）阶段使用的模型名，留空回退到 `model_name` |
+| `api_key` | AES-GCM 加密存储（`enc:v1:` 前缀）；编辑时留空表示保留原密钥 |
+| `temperature` | 采样温度（0–2），留空使用服务端默认 |
+| `top_p` | nucleus 采样 topP（0.01–1）；**留空则不下发该字段**，推理模型建议留空 |
+| `max_tokens` / `timeout_seconds` | 单次回答最大 token 数与请求超时（秒），留空使用服务端默认 / 300 秒 |
+| `context_window_chars` | 模型上下文输入上限（字符）。不同模型的上下文窗口不同，由管理员按模型配置；留空回退到 `agent.context.max-conversation-chars` |
+| `reasoning_effort` / `thinking_type` | 请求体 `reasoning_effort` 与 `thinking.type`，留空不下发 |
+| `return_thinking` | 是否解析响应中的 `reasoning_content` 并回传思考过程 |
+| `log_requests` / `log_responses` | 是否打印请求 / 响应日志，生产环境请保持关闭 |
+| `default_model` / `enabled` | 是否为全局默认模型、是否启用；同一时间只有一个默认模型 |
+
+- 采样参数留空即不下发：`top_p` 与 `temperature` 为空时请求体中不会出现对应字段，交给服务端默认值，只接受默认采样参数的推理模型（例如部分 OpenAI 推理端点）因此不会被多余字段拒绝；填了值（如 `topP = 0.8`）才会下发。`topP` 的取值范围是 0.01–1，`temperature` 是 0–2。
+- `return-thinking` **不会**在请求体中添加任何字段，只控制是否解析 `reasoning_content`。要真正开启 DeepSeek 的思考模式，必须配置 `thinking_type`（下发的请求体为 `"thinking": {"type": "enabled"}`）；非 DeepSeek 服务若不支持该参数，请留空，避免请求被拒绝。
+- 模型配置的新增 / 修改 / 删除会立即失效运行时缓存（`ModelRuntime` 按 id + 更新时间缓存），下一次请求生效。
+- 兜底配置（可选）：只有显式设置 `agent.llm.base-url` 时，`LlmConfig` 才会额外注册一套来自 `application*.yml` 的模型，正常情况下用不到，仅用于离线调试与单元测试；兜底模型不读取 `llm_model`，也不会下发 `top_p`：
 
 ```yaml
 agent:
   llm:
-    provider: openai-compatible
     base-url: ${LLM_BASE_URL:https://api.deepseek.com}
     api-key: ${LLM_API_KEY:sk-placeholder}
-    model-name: ${LLM_MODEL_NAME:deepseek-flash}
-    reasoning-model-name: ${LLM_REASONING_MODEL_NAME:deepseek-flash}
-    # 写入请求体的 thinking.type，开启/关闭思考模式；留空不下发
-    thinking-type: ${LLM_THINKING_TYPE:enabled}
-    # 写入请求体的 reasoning_effort；留空不下发
-    reasoning-effort: ${LLM_REASONING_EFFORT:}
+    model-name: ${LLM_MODEL_NAME:deepseek-chat}
+    reasoning-model-name: ${LLM_REASONING_MODEL_NAME:deepseek-chat}
     temperature: 0.2
     max-tokens: 4000
     timeout-seconds: 90
-    max-retries: 2
-    log-requests: false
-    log-responses: false
-    # 只控制是否解析响应中的 reasoning_content，不会向请求体写入思考模式参数
-    return-thinking: true
 ```
 
-> 接入其他 OpenAI 兼容服务时，只需修改 `base-url` 与 `model-name`。请勿把真实密钥提交到仓库。
->
-> 注意：`return-thinking` 仅让 LangChain4j 解析响应中的 `reasoning_content` 并通过 `onPartialThinking` 回调，
-> **不会**在请求体中添加任何字段。要真正开启 DeepSeek 的思考模式，必须配置 `thinking-type`（下发的请求体为
-> `"thinking": {"type": "enabled"}`）。非 DeepSeek 服务若不支持该参数，请把 `thinking-type` 留空，避免请求被拒绝。
+> 接入其他 OpenAI 兼容服务时，在「模型配置」里改 `base_url` 与 `model_name` 即可。请勿把真实密钥提交到仓库。
 
 ### SQL 资源限制
 
@@ -310,7 +338,7 @@ agent:
 | `agent.report.max-fill-rows` | `5000` | 单个表格区域最多回填的数据行数 |
 | `agent.report.max-sql-count` | `5` | 单次报表最多执行的 SQL 条数 |
 | `agent.report.max-prompt-chars` | `30000` | 单轮报表提示词（模板结构 + 表结构 + 历史 + 本轮需求）的最大字符数 |
-| `agent.report.max-conversation-chars` | `120000` | 同一报表会话累计可用的输入字符预算；超出后必须新建会话并重新上传模板 |
+| `agent.report.max-conversation-chars` | `120000` | 报表会话的回退预算；当前模型配置了 `context_window_chars` 时以模型级为准 |
 | `agent.report.history-exchanges` | `4` | 生成报表时最多带上的历史问答轮数，避免多轮调整时上下文无限增长 |
 | `agent.report.retention-days` | `7` | 文件保留天数配置（预留，当前版本不会自动删除历史文件） |
 
@@ -318,7 +346,23 @@ agent:
 - `ReportService` 不信任模型输出：SQL 逐条经过 `SqlGuard` 与 `QueryExecutor` 的只读校验；工作表必须存在、行列坐标必须在 1-based 有效范围内、列名必须能在结果集中找到；表格 `headerRow` 必须小于数据起始行 `startRow`，写入合并区域非左上角会被拒绝并提示正确地址。
 - 上传接口缺少 `file` 或必填参数、文件超过限制、扩展名不合法时统一返回 `400`，前端直接展示后端错误信息；同一 `conversationId` 重复导入模板同样返回 `400`。
 - 模板与报表文件都按 `user_id` 校验归属，下载时校验解析后的路径必须位于存储根目录内；模板记录写入 `report_template`（一个会话唯一），生成文件写入 `report_file`（`template_id` 记录来源模板）。
-- 单轮提示词超过 `max-prompt-chars` 或会话累计输入超过 `max-conversation-chars` 时返回 `400 / INPUT_LIMIT`，前端提示“新建会话并重新上传模板”。
+- 单轮提示词超过 `max-prompt-chars` 或会话累计输入超过模型对应的上下文上限时返回 `400 / INPUT_LIMIT`，前端会引导创建新会话（自动复用模板并带入摘要）。
+
+### 上下文与续接（新会话 + 摘要）
+
+不同模型的上下文窗口不同，输入预算优先取当前用户所选模型的 `llm_model.context_window_chars`；模型未配置时，**报表会话**优先使用 `agent.report.max-conversation-chars`，其余情况回退到 `agent.context.max-conversation-chars`：
+
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `agent.context.warn-ratio` | `0.75` | 会话累计输入达到模型上限的该比例时，前端弹框提示新建会话 |
+| `agent.context.max-conversation-chars` | `120000` | 全局回退的会话累计输入字符预算（模型级 `context_window_chars` 优先） |
+| `agent.context.summary-max-chars` | `2000` | 跨会话摘要的最大字符数 |
+| `agent.context.summary-source-chars` | `12000` | 生成摘要时最多读取的历史对话字符数 |
+
+- 数据问答每轮结束后按「问题 + 答案」字符数累计 `chat_conversation.input_chars`；智能报表按本轮提示词字符数累计。响应中的 `inputChars` / `inputLimit` / `warnRatio` 供前端判断是否达到阈值。
+- 达到 `warn-ratio` 后前端提示用户；用户同意后立即显示全屏加载并调用 `POST /api/conversations/rollover`：后端把上一会话压缩成摘要写入新会话的 `context_summary`。新会话创建完成后，前端自动补发用户在提示前输入的内容（报表累计超限时为被拒绝的那条问题），无需重新输入。
+- 数据问答的新会话继续使用原数据源与统计规则；智能报表的新会话会复制同一个 Excel 模板（独立的模板记录与文件），并继续使用原数据源与统计规则。
+- 摘要优先由模型生成（`prompts/summary-system.txt`），模型不可用或调用失败时回退到本地摘要；后续每轮对话都会把 `context_summary` 注入规划提示词。
 
 
 ### 字段展示名与输出清洗
@@ -394,12 +438,15 @@ agent:
 | `sys_user` | 登录账号、PBKDF2 密码哈希、角色与状态（0 禁用/拒绝、1 正常、2 待审批） |
 | `data_source` | 全局查询数据源连接配置；密码 AES-GCM 加密，管理员统一维护 |
 | `user_data_source` | 用户与数据源的授权关系（`user_id` + `data_source_id`） |
-| `chat_conversation` | 历史会话（标题、`feature_type` 功能类型、最近数据源、报表会话累计输入字符数、更新时间） |
+| `llm_model` | 大模型配置：服务地址、模型名、AES-GCM 加密的 API Key、temperature / top_p 等采样参数、模型上下文输入上限（`context_window_chars`）、默认与启用标记 |
+| `chat_conversation` | 历史会话（标题、`feature_type` 功能类型、最近数据源、累计输入字符数、续接会话摘要 `context_summary`、更新时间） |
 | `chat_message` | 用户问题与助手响应 JSON |
 | `stat_rule` | 按数据源维护的统计规则（公式、业务规则、版本与创建人） |
 | `stat_rule_input_field` | 规则依赖的表/字段及说明，随规则级联删除 |
 | `report_template` | 智能报表导入模板：文件名、服务器存储名、结构摘要、最近一次取数计划与归属；一个会话仅一条 |
 | `report_file` | 智能报表生成文件的元信息与归属（含来源 `template_id`）；文件本体保存在 `agent.report.storage-dir` |
+
+> 升级提示：`db/rinbidb-schema.sql` 会在启动时幂等建表，并对旧库执行幂等 `ALTER TABLE` 补列（如 `chat_conversation.feature_type` / `input_chars` / `context_summary`、`llm_model` 的连接池字段与 `context_window_chars`）。如果数据库账号没有 `ALTER` 权限，可手工执行对应的 `ALTER TABLE ... ADD COLUMN` 后再启动；已有配置不会丢失。早期缺少 `llm_model.top_p` 的库可手工执行 `ALTER TABLE llm_model ADD COLUMN top_p DOUBLE NULL AFTER temperature;`。
 
 `data_source` 关键字段：
 
@@ -419,6 +466,7 @@ agent:
 - `read_only` 是连接层的尽力而为设置，**真正安全边界仍是 `SqlGuard`**；生产库请使用独立只读账号。
 - 管理员先通过 `/api/admin/datasources` 创建连接配置，再通过 `/api/admin/datasources/{id}/users` 勾选授权用户；密码字段只写不读，查询接口只返回 `passwordConfigured` 标记。
 - 旧版 `user_data_source` 表若包含 `db_key` 连接字段，启动脚本会自动迁移为 `data_source` + 授权中间表，并按 `db_key` 复用重复配置。
+- 模型配置保存在 `llm_model`，用户选择的模型记录在 `sys_user.llm_model_id`；两者之间不使用外键，删除模型时由业务代码把引用该模型的用户偏好置空，避免删除模型与删除用户互相阻塞。
 
 ## 统计规则（业务口径）
 
@@ -452,7 +500,7 @@ agent:
 
 规划提示词中的规则对象字段为 `ruleCode`、`ruleName`、`ruleDescription`、`formula`、`businessRule`、`remark`、`versionNo` 与 `inputFields`（`sourceTable` / `fieldName` / `fieldDescription`）。未选择规则时不会拼接该段提示词，行为与未引入规则前一致。
 
-## 智能报表（v2.0）
+## 智能报表
 
 智能报表把“Excel 模板 → 自然语言需求 → 只读 SQL → Excel 文件”串成一条可持续调整的链路，适合周报、月报、对账单等固定版式报表。与数据问答完全分离：使用独立的会话 ID（`rep-...`）、独立的历史列表与消息，`chat_conversation.feature_type = REPORT`。
 
@@ -464,21 +512,22 @@ agent:
 4. 后端解析已保存的模板：工作表、已用区域、表头文本、合并单元格、`{{占位符}}`、公式原文以及前 `max-template-rows` / `max-template-columns` 范围内的单元格文本，都会进入报表提示词；公式单元格会同时带上计算结果与 `（公式 =...）` 标注，便于模型识别“这一格是算出来的”。
 5. 提示词还会带上最近 `history-exchanges` 轮的需求/结果摘要，以及 `report_template.plan_json` 中上一轮生效的完整填充计划，模型据此理解“在已有报表上继续修改”，并输出调整后的完整计划。
 6. 模型返回严格 JSON 的 `ReportPlan`：`sqls`（唯一 alias + 只读 SQL）、`cells`（单个单元格）、`tables`（明细区域）、`summary` 与 `feasible`。
-7. 后端重新校验并执行 SQL，按 alias 建立结果集，再转换为 POI 填充计划：单点取第一行；表格按 `columns` 顺序写值，模板数据行的样式、行高与横向合并会复制到每一行，并在 `startRow` 处插入空行。
+7. 后端重新校验并执行 SQL，按 alias 建立结果集，再转换为 POI 填充计划：单点取第一行，只替换单元格里的 `{{占位符}}` 本身、保留同一格中的固定文字；表格按 `columns` 顺序写值，模板数据行的样式、行高与横向合并会复制到每一行，并在 `startRow` 处插入空行。
 8. 每轮都会生成新的 Excel 文件，写入 `agent.report.storage-dir`，元信息写入 `report_file`（含来源 `template_id`）；响应中的 `report` 携带 `fileId`、`fileName`、`downloadUrl` 等，`template` 携带模板信息，`promptChars` / `inputChars` / `inputLimit` 用于展示输入预算。
 9. 生成成功后，本轮取数计划回写 `plan_json`，并把 `promptChars` 累加进 `chat_conversation.input_chars`；任一轮失败不会占用预算。
 
 ### 输入上限与多轮调整
 
-- 单轮提示词超过 `agent.report.max-prompt-chars`，或会话累计超过 `agent.report.max-conversation-chars` 时，接口返回 `400 / INPUT_LIMIT`，消息中说明当前用量与上限。
-- 前端收到 `INPUT_LIMIT` 后提示“当前会话已达模型输入上限，请新建会话并重新上传模板”，并在模板面板持续展示 `上下文占用 x / y 字符`。
+- 单轮提示词超过 `agent.report.max-prompt-chars`，或会话累计输入超过当前模型配置的 `context_window_chars`（未配置时回退 `agent.report.max-conversation-chars`）时，接口返回 `400 / INPUT_LIMIT`，消息中说明当前用量与上限。
+- 累计输入达到 `agent.context.warn-ratio`（默认 75%）时，前端弹框询问是否新建续接会话；确认后新会话自动复制原模板、复用数据源与统计规则，并把上一会话摘要写入 `context_summary`。
+- 前端在模板面板与输入框下方持续展示 `上下文占用 x / y 字符（百分比）`，接近阈值时高亮；`INPUT_LIMIT` 时也会引导创建新会话。
 - 建议的调整方式：直接描述差异（如“按月份重排并增加同比列”“只统计已完成订单”），模型会尽量沿用未要求修改的别名、坐标与列顺序，减少报表结构漂移。
 - 数据源与统计规则可以逐轮更换；规则仍只约束 SQL 统计口径，不参与 POI 回填。
 
 ### 会话恢复
 
 - 报表会话与普通对话共用 `chat_conversation` / `chat_message`，但通过 `feature_type` 区分；`GET /api/history/conversations?feature=REPORT` 只返回报表会话。
-- 会话详情额外返回 `featureType`、`template`（`templateId` / `templateName` / `downloadUrl` / `sheetSummary`）、`inputChars` 与 `inputLimit`；前端据此恢复消息、模板卡片与输入预算展示。
+- 会话详情额外返回 `featureType`、`template`（`templateId` / `templateName` / `downloadUrl` / `sheetSummary`）、`contextSummary`、`inputChars`、`inputLimit` 与 `warnRatio`；前端据此恢复消息、模板卡片、输入预算展示与续接会话摘要。
 - 删除报表会话时，会一并删除 `report_template` 记录与模板文件；已生成的 `report_file` 记录保留，仍可按所属用户下载。
 
 ### 样例模板
@@ -493,7 +542,7 @@ agent:
 ### 模板约定
 
 - 坐标统一使用 Excel 的 **1-based** 行列号；`startRow` / `startCol` 指向表格区域的第一条数据行与第一列。
-- `{{字段名}}` 表示作者指定的填充点，必须生成 `cell` 映射；合并区域中的占位符使用合并区域左上角地址。
+- `{{字段名}}` 表示作者指定的填充点，必须生成 `cell` 映射，`column` 填占位符里的字段名；回填时只替换 `{{…}}` 本身，同一单元格里的其它文字保持不变（`{{年度}}销售报表` → `2026销售报表`），只有当占位符占满整格时才是整格替换。字段名对不上且一格里有多个占位符时退回整格覆盖。占位符与固定文字混排时结果按文本写入（单元格的数字格式不再生效），需要保留数字格式时请把占位符单独放一格。合并区域中的占位符使用合并区域左上角地址。
 - `tables[].headerRow` 可选：填写后把 SQL 结果列名写入该表头行；`columns` 为空时按结果列顺序全部写入。
 - 模型只允许写入模板已存在的工作表与已用区域；合并单元格只有左上角可写，写到其他位置会返回带正确地址的 `400`。
 - 模板自带的公式（合计、占比等）会以 `（公式 =...）` 标注进提示词，模型不会为其生成映射；回填完成后由 POI 按新数据重算缓存值，并写入强制重算标记，保证 Excel 与不重算的查看器都显示正确结果。POI 不支持的函数、跨工作簿引用会退化为 Excel 打开时重算。
@@ -568,8 +617,14 @@ agent:
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/conversations?limit=50&feature=REPORT` | 当前用户历史会话列表，按更新时间倒序；`feature` 取 `DATA_QA` / `REPORT`，留空返回全部 |
-| `GET` | `/conversations/{conversationId}` | 会话详情，含完整消息、助手结构化响应、`featureType`；报表会话额外返回 `template`、`inputChars` 与 `inputLimit` |
+| `GET` | `/conversations/{conversationId}` | 会话详情，含完整消息、助手结构化响应、`featureType`、`contextSummary`、`inputChars`、`inputLimit` 与 `warnRatio`；报表会话额外返回 `template` |
 | `DELETE` | `/conversations/{conversationId}` | 删除历史会话及其消息，返回 `204`；报表会话会同时清理导入的模板记录与模板文件 |
+
+**会话续接**（`/api/conversations`）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/rollover` | 上下文接近模型上限时创建同类型新会话：提取上一会话摘要、复用数据源与统计规则；报表会话复制同一 Excel 模板。请求：`conversationId`、`featureType`、`database`、`ruleIds`；返回新 `conversationId`、`summary`、`template`、`inputChars` / `inputLimit` / `warnRatio` |
 
 **智能报表**（`/api/report`）
 
@@ -585,6 +640,16 @@ agent:
 模板与报表下载接口同样需要 token，因此前端不会直接使用 `<a href>`，而是携带认证头获取 Blob 后再触发浏览器保存；`Content-Disposition` 使用 UTF-8 文件名。
 
 
+**模型**（`/api/models`）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/` | 当前用户可选的模型列表（仅启用中），返回 `id`、`modelKey`、`name`、`provider`、`modelName`、`defaultModel`、`selected`；不含服务地址与密钥 |
+| `PUT` | `/preference` | 以 `{"modelId":1}` 保存当前用户的模型偏好，`modelId` 为 `null` 表示跟随全局默认模型；返回刷新后的选项列表 |
+| `GET` | `/context?feature=DATA_QA` | 当前用户所选模型对指定功能的上下文输入上限；`feature` 取 `DATA_QA` / `REPORT`，返回 `modelId`、`name`、`contextWindowChars`、`inputLimit`、`warnRatio`。切换模型后前端调用它刷新字符数上限 |
+
+模型接口只返回展示信息；解析顺序为「用户偏好 → 全局默认模型 → 第一个启用中的模型」，偏好指向已停用或已删除的模型时自动回退。
+
 **管理员**（`/api/admin`，仅 `ADMIN`）
 
 | 方法 | 路径 | 说明 |
@@ -598,8 +663,12 @@ agent:
 | `DELETE` | `/datasources/{dataSourceId}` | 删除数据源及全部授权关系，返回 `204` |
 | `GET` | `/datasources/{dataSourceId}/users` | 授权弹框数据：全部用户 + 当前已授权用户 ID |
 | `PUT` | `/datasources/{dataSourceId}/users` | 以 `{"userIds":[...]}` 覆盖该数据源的用户授权 |
+| `GET` | `/models` | 全部模型配置（含停用），API Key 只返回 `apiKeyConfigured` 标记 |
+| `POST` | `/models` | 新增模型配置；第一个模型自动成为全局默认模型 |
+| `PUT` | `/models/{modelId}` | 修改模型配置；`apiKey` 留空表示保留原密钥，`topP` 留空表示不下发 |
+| `DELETE` | `/models/{modelId}` | 删除模型并清空引用该模型的用户偏好，返回 `204` |
 
-管理员接口会在 `AdminService` 中再次校验 `ADMIN` 角色，不能仅靠隐藏前端入口绕过。禁用账号会调用 `AuthService.revokeUserSessions` 立即吊销该用户全部在线 token。用户与数据源列表统一返回 `{ items, total, page, size }` 分页结构，`size` 最大为 100。
+管理员接口会在 `AdminService` / `ModelConfigService` 中再次校验 `ADMIN` 角色，不能仅靠隐藏前端入口绕过。禁用账号会调用 `AuthService.revokeUserSessions` 立即吊销该用户全部在线 token。用户与数据源列表统一返回 `{ items, total, page, size }` 分页结构，`size` 最大为 100。
 
 **统计规则**（`/api/rules`）
 
