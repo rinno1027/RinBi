@@ -36,6 +36,22 @@ public class ReportFileEntity {
     private Long templateId;
 
     /**
+     * 本次实际执行的数据源 key；收藏后重新生成使用同一个数据源。
+     */
+    private String databaseKey;
+
+    /**
+     * 本次实际执行使用的模型名称，收藏名称会使用它。
+     */
+    private String modelName;
+
+    /**
+     * 本次实际执行的完整报表计划（ReportPlan JSON），包含带占位符的 SQL、
+     * 参数默认值与单元格/表格映射；收藏时直接复用，无需再次调用模型。
+     */
+    private String planJson;
+
+    /**
      * 下载时展示的文件名。
      */
     private String fileName;

@@ -268,6 +268,9 @@ CREATE TABLE IF NOT EXISTS report_file (
     user_id         BIGINT       NOT NULL COMMENT '所属用户 sys_user.id',
     conversation_id VARCHAR(64)           DEFAULT NULL COMMENT '关联会话业务 ID',
     template_id     BIGINT                DEFAULT NULL COMMENT '生成该文件所用的模板 report_template.id',
+    database_key    VARCHAR(64)           DEFAULT NULL COMMENT '本次实际执行的数据源 key',
+    model_name      VARCHAR(128)          DEFAULT NULL COMMENT '本次实际执行使用的模型名称',
+    plan_json       LONGTEXT              DEFAULT NULL COMMENT '本次实际执行的报表计划 JSON（含占位符 SQL 与参数）',
     file_name       VARCHAR(255) NOT NULL COMMENT '下载时展示的文件名',
     stored_name     VARCHAR(255) NOT NULL COMMENT '存储目录内的文件名',
     content_type    VARCHAR(128) NOT NULL DEFAULT 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' COMMENT 'MIME 类型',
@@ -291,6 +294,48 @@ SET @add_report_file_template_id_sql = IF(@has_report_file_template_id = 0,
     'ALTER TABLE report_file ADD COLUMN template_id BIGINT DEFAULT NULL COMMENT ''生成该文件所用的模板 report_template.id'' AFTER conversation_id',
     'SELECT 1');
 PREPARE report_file_ddl_stmt FROM @add_report_file_template_id_sql;
+EXECUTE report_file_ddl_stmt;
+DEALLOCATE PREPARE report_file_ddl_stmt;
+
+SET @has_report_file_database_key = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'report_file'
+      AND COLUMN_NAME = 'database_key'
+);
+SET @add_report_file_database_key_sql = IF(@has_report_file_database_key = 0,
+    'ALTER TABLE report_file ADD COLUMN database_key VARCHAR(64) DEFAULT NULL COMMENT ''本次实际执行的数据源 key'' AFTER template_id',
+    'SELECT 1');
+PREPARE report_file_ddl_stmt FROM @add_report_file_database_key_sql;
+EXECUTE report_file_ddl_stmt;
+DEALLOCATE PREPARE report_file_ddl_stmt;
+
+SET @has_report_file_plan_json = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'report_file'
+      AND COLUMN_NAME = 'plan_json'
+);
+SET @add_report_file_plan_json_sql = IF(@has_report_file_plan_json = 0,
+    'ALTER TABLE report_file ADD COLUMN plan_json LONGTEXT DEFAULT NULL COMMENT ''本次实际执行的报表计划 JSON（含占位符 SQL 与参数）'' AFTER database_key',
+    'SELECT 1');
+PREPARE report_file_ddl_stmt FROM @add_report_file_plan_json_sql;
+EXECUTE report_file_ddl_stmt;
+DEALLOCATE PREPARE report_file_ddl_stmt;
+
+SET @has_report_file_model_name = (
+    SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'report_file'
+      AND COLUMN_NAME = 'model_name'
+);
+SET @add_report_file_model_name_sql = IF(@has_report_file_model_name = 0,
+    'ALTER TABLE report_file ADD COLUMN model_name VARCHAR(128) DEFAULT NULL COMMENT ''本次实际执行使用的模型名称'' AFTER database_key',
+    'SELECT 1');
+PREPARE report_file_ddl_stmt FROM @add_report_file_model_name_sql;
 EXECUTE report_file_ddl_stmt;
 DEALLOCATE PREPARE report_file_ddl_stmt;
 
@@ -330,6 +375,32 @@ CREATE TABLE IF NOT EXISTS report_template (
         REFERENCES sys_user (id) ON DELETE CASCADE
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '智能报表导入模板';
 
+-- ============================================================
+-- 报表收藏：保存一次成功报表的模板快照、实际数据源、带占位符的取数计划与参数。
+-- 模板快照独立落盘（storage-dir/bookmarks），删除原报表会话不影响收藏；
+-- 用户修改参数后可直接重新执行导出，无需再次调用模型。
+-- ============================================================
+CREATE TABLE IF NOT EXISTS report_bookmark (
+    id                   BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    user_id              BIGINT        NOT NULL COMMENT '所属用户 sys_user.id',
+    title                VARCHAR(255)  NOT NULL COMMENT '收藏名称',
+    template_name        VARCHAR(255)  NOT NULL COMMENT '收藏时的模板文件名',
+    template_stored_name VARCHAR(255)  NOT NULL COMMENT '收藏目录内的模板快照文件名',
+    template_content_type VARCHAR(128) NOT NULL DEFAULT 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' COMMENT '模板 MIME 类型',
+    database_key         VARCHAR(64)   NOT NULL COMMENT '实际执行的数据源 key',
+    model_name           VARCHAR(128)  NOT NULL DEFAULT '未知模型' COMMENT '导出该报表所用的模型名称',
+    summary              VARCHAR(1024)          DEFAULT NULL COMMENT '报表摘要',
+    plan_json            LONGTEXT               DEFAULT NULL COMMENT '报表取数计划 JSON（含占位符 SQL 与参数）',
+    source_file_id       BIGINT                 DEFAULT NULL COMMENT '来源报表文件 report_file.id',
+    source_conversation_id VARCHAR(64)          DEFAULT NULL COMMENT '来源报表会话 ID',
+    run_count            INT           NOT NULL DEFAULT 0 COMMENT '通过收藏重新生成的次数',
+    last_generated_at    DATETIME               DEFAULT NULL COMMENT '最近一次重新生成时间',
+    created_at           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_report_bookmark_user (user_id, created_at),
+    CONSTRAINT fk_report_bookmark_user FOREIGN KEY (user_id)
+        REFERENCES sys_user (id) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '报表收藏';
 
 -- ============================================================
 -- 大模型配置：服务地址、模型名与 API Key 由管理员维护并保存在元数据库，

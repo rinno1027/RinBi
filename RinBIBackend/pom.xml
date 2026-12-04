@@ -6,7 +6,7 @@
 
     <groupId>org.rin</groupId>
     <artifactId>RinBIBackend</artifactId>
-    <version>2.1.0</version>
+    <version>2.1.1</version>
 
     <properties>
         <java.version>21</java.version>

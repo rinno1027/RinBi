@@ -41,6 +41,10 @@ class SqlGuardTest {
         assertAccepted("SELECT * FROM customer;;;");
         assertAccepted("SELECT 1");
         assertAccepted("SELECT * FROM customer WHERE name = 'it''s delete'");
+        // 报表会把用户筛选值抽成 PreparedStatement 占位符，SQL 本身仍需通过只读校验。
+        assertAccepted("SELECT COUNT(*) FROM sales_order WHERE YEAR(created_at) = ?");
+        assertAccepted("SELECT * FROM customer WHERE name = ? AND id = ?");
+        assertAccepted("SELECT * FROM customer WHERE note = '?' AND id = ?");
     }
 
     @Test

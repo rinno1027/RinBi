@@ -1,12 +1,12 @@
 # RinBI Backend
 
-**v2.1** · Configurable models, context rollover, and a read-only natural-language analytics service
+**v2.1.1** · Parameterized reports, report bookmarks, configurable models, and a read-only natural-language analytics service
 
 **English** | [Project README (Chinese)](../README.md)
 
 RinBI Backend is the Spring Boot service behind the RinBI natural-language data assistant. It accepts a user question, inspects authorized database schemas, asks an OpenAI-compatible model to produce a query plan, validates the generated SQL as read-only, executes it with strict resource limits, and returns a Markdown answer plus a structured table and optional chart specifications.
 
-v2.1 focuses on **efficiency, reliability, and security**:
+v2.1.1 focuses on **efficiency, reliability, and security**, adding standardized report re-runs:
 
 - **Efficiency**: per-model configuration and context windows; a 75% warning with one-click rollover, compressed summary, and automatic resubmission so long conversations continue without retyping.
 - **Reliability**: conversation/template/report persistence, model and summary fallbacks, connection-pool versioning, retries, resource limits, and report validation.
@@ -15,6 +15,15 @@ v2.1 focuses on **efficiency, reliability, and security**:
 RinBI is a **read-only analytics assistant**, not a general SQL execution service. Every generated statement must pass `SqlGuard`; DML, DDL, multiple statements, dangerous functions, and file-export constructs are rejected.
 
 The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/README.en.md).
+
+## v2.1.1 highlights
+
+| Capability | Details |
+| --- | --- |
+| **Parameterized report SQL** | The model extracts user-supplied filters (year, month, department, customer, etc.) into `?` placeholders and returns ordered `sqls[].params` (`name` / `label` / `type` / `value`). The backend verifies the placeholder count and binds values with `PreparedStatement`; `sqlSpecs` exposes the placeholder SQL and parameters in responses. |
+| **Report bookmarks** | A generated report can be bookmarked. The backend copies the template into `bookmarks/` and stores the export model (`model_name`), the actual data source, the parameterized plan, and the default parameter values in `report_bookmark`, so deleting the original conversation cannot break the bookmark. The bookmark title is generated as `template name_model name报表导出`, while the original summary is kept as a separate summary field. |
+| **Parameterized re-generation** | `POST /api/report/bookmarks/{id}/generate` accepts only new parameter values and re-executes the saved SQL plan with the saved template and fill mappings. **No model call** is made, which makes recurring exports (for example a monthly report) deterministic and fast. |
+| **Bookmark management** | Per-user paginated bookmark page/list with generated title, summary column, template download, re-generation, and deletion. Bookmarks remain isolated by `user_id`, and data-source authorization is checked again on every re-generation. |
 
 ## v2.1 highlights
 
@@ -27,6 +36,7 @@ The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/READ
 
 ## Table of contents
 
+- [v2.1.1 highlights](#v211-highlights)
 - [v2.1 highlights](#v21-highlights)
 - [Features](#features)
 - [Architecture](#architecture)
@@ -59,6 +69,7 @@ The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/READ
 - Up to four validated chart specifications per answer; chart data is reused from the result table.
 - Reusable statistical rules that constrain query planning for a specific data source.
 - Intelligent Excel reports: upload a template once per report conversation, then keep refining the report in natural language; every turn produces a new `.xlsx` file.
+- Parameterized report execution and bookmarks: user filter values are isolated into `?` placeholders and bound with `PreparedStatement`; bookmarks save a template snapshot, the actual data source, the export model, the summary, and the full plan so recurring exports can be re-run with only new parameter values, without calling the model. Bookmark titles are generated as `template name_model name报表导出`.
 - Data Q&A and intelligent reports are fully separated by `chat_conversation.feature_type` (`DATA_QA` / `REPORT`), with independent conversation IDs, history lists, and messages.
 - Server-Sent Events for reasoning and answer streaming.
 
@@ -70,8 +81,10 @@ The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/READ
 - Prompt-budget guards per turn (`agent.report.max-prompt-chars`) and per conversation; exceeding them returns `400 / INPUT_LIMIT`.
 - Model resolution order (user preference, then global default, then first enabled) with automatic fallback for disabled/deleted models; summaries fall back to a deterministic local summary when the model fails.
 - Limits on rows, result characters, SQL length, schema size, query timeout, and model input size; transient database errors are retried.
-- Uploaded templates are persisted on the server and can be re-downloaded by their owner; templates and generated files are always scoped to `user_id`.
+- Uploaded templates are persisted on the server and can be re-downloaded by their owner; templates, generated files, and bookmarks are always scoped to `user_id`.
 - Report plans are re-validated (sheet, coordinates, column names, merged regions) before POI fills the template.
+- Report bookmarks keep an independent template snapshot, the actual data source, the export model (`model_name`), and the parameterized plan. Deleting the source conversation or template does not break a bookmark; re-generation checks data-source authorization again.
+- Report parameters are checked against the `?` placeholder count and bound with `PreparedStatement`; mismatched counts or invalid parameter types are rejected before execution.
 - Idempotent bootstrap of a default administrator and an H2 demo database.
 
 ### Security
@@ -79,8 +92,8 @@ The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/READ
 - Self-service registration requests with administrator approval and enable/disable controls.
 - Opaque bearer tokens with configurable TTL and immediate session revocation when an account is disabled.
 - `PBKDF2-SHA256` password hashing and AES-256-GCM encryption for stored data-source passwords and model API keys.
-- `JSqlParser` read-only validation followed by a second execution-layer safety check.
-- Admin-only admin APIs, per-user data-source/history isolation, and owner checks for templates/report files.
+- `JSqlParser` read-only validation followed by a second execution-layer safety check; parameterized report SQL is bound with `PreparedStatement` and never built by string concatenation.
+- Admin-only admin APIs, per-user data-source/history isolation, and owner checks for templates, report files, and bookmarks; bookmark re-generation re-checks data-source authorization.
 - Charts use an allow-listed `ChartSpec`; model-generated HTML/JS is never executed, and request/response logging is off by default.
 
 ## Architecture
@@ -108,7 +121,30 @@ AgentService
   +- HistoryService -> chat_conversation / chat_message
 ```
 
-User accounts, data sources, grants, rules, model configurations, and chat history are stored in the local MySQL `rinbidb` database and accessed through MyBatis-Plus. Query targets are separate business databases with dynamically created pools.
+Intelligent reports use a separate header entry but share authentication, data-source grants, SQL safety checks, and history storage. Each report conversation has its own conversation ID, history list, and messages:
+
+```text
+Browser
+  | 1) multipart/form-data: file + conversationId
+  |    POST /api/report/templates
+  | 2) application/json: conversationId + templateId + question + database + ruleIds
+  |    POST /api/report/chat
+  v
+ReportController -> ReportService
+  +- ReportTemplateStore -> template files under <storage-dir>/templates + report_template metadata
+  +- ExcelTemplateParser -> POI parsing of sheets, used ranges, headers, merged regions and {{placeholders}}
+  +- SchemaService -> tables/columns visible to the current user
+  +- HistoryService -> recent requirement/result summaries for the report conversation
+  +- LlmService.planReport -> report-system.txt + previous plan_json -> adjusted ReportPlan JSON
+  +- ReportService validation -> prompt/conversation limits, sheets, 1-based coordinates, columns, SQL aliases and merged-cell writability
+  +- QueryExecutor -> SqlGuard + PreparedStatement parameter binding + row/character/timeout limits
+  +- ExcelReportFiller -> POI filling, data-row expansion, style and horizontal-merge copying
+  +- report_file + local storage -> file metadata (template_id, database_key, export model_name, turn plan_json)
+  +- ReportBookmarkService -> template snapshot + data source + parameterized plan; re-generation without a model call
+  +- HistoryService -> feature_type=REPORT; response JSON contains report / template / sqlSpecs; restorable and adjustable
+```
+
+User accounts, data sources, grants, rules, model configurations, reports, bookmarks, and chat history are stored in the local MySQL `rinbidb` database and accessed through MyBatis-Plus. Query targets are separate business databases with dynamically created pools.
 
 ## Tech stack
 
@@ -308,6 +344,29 @@ agent:
 | `agent.sql.format-max-chars` | `18000` | Sample characters sent to the formatting model. |
 | `agent.sql.expose-sql` | `false` (property default) | Returns the executed SQL in the response. The development profile sets it to `true` for debugging; set it to `false` in production to avoid exposing physical table and column names. |
 
+### Intelligent reports
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `agent.report.storage-dir` | `data/reports` | Root directory for reports, templates, and bookmark template snapshots. Templates live in `templates/`, bookmark snapshots in `bookmarks/`; relative paths are resolved from the application working directory. Override with `RINBI_REPORT_DIR`. |
+| `agent.report.max-upload-bytes` | `10485760` | Maximum template upload size (10MB). Keep it consistent with `spring.servlet.multipart.max-file-size`. |
+| `agent.report.max-template-rows` | `200` | Maximum template rows parsed into the prompt. |
+| `agent.report.max-template-columns` | `60` | Maximum template columns parsed into the prompt; also limits mapping coordinates. |
+| `agent.report.max-fill-rows` | `5000` | Maximum rows written into one table region. |
+| `agent.report.max-sql-count` | `5` | Maximum SQL statements executed for one report turn. |
+| `agent.report.max-prompt-chars` | `30000` | Maximum characters for one report prompt (template structure + schema + history + requirement). |
+| `agent.report.max-conversation-chars` | `120000` | Fallback report-conversation input budget. `llm_model.context_window_chars` takes precedence when configured. |
+| `agent.report.history-exchanges` | `4` | Maximum recent exchanges included when generating or adjusting a report. |
+| `agent.report.retention-days` | `7` | File-retention setting (reserved; the current version does not delete historical files automatically). |
+
+- Keep Spring Multipart limits aligned: `spring.servlet.multipart.max-file-size: 10MB` and `max-request-size: 12MB`. Exceeding them returns a readable `400` from `GlobalExceptionHandler`.
+- `ReportService` never trusts model output: every SQL statement is checked again by `SqlGuard` and `QueryExecutor`; sheets must exist, coordinates must be valid 1-based positions, column names must exist in the result set, and `headerRow` must be before `startRow`. Writing to a non-top-left merged cell is rejected with a readable address.
+- Missing `file` / required fields, oversized files, unsupported extensions, and duplicate templates for the same `conversationId` return `400`.
+- Templates, report files, and bookmarks are owner-scoped by `user_id`; resolved download paths must stay under the storage root. Template metadata is written to `report_template` (one per conversation). Generated files are written to `report_file` with the source `template_id`, actual `database_key`, export `model_name`, and the turn's `plan_json`.
+- User filter values must be extracted by the model into `sqls[].params` and replaced by `?` placeholders. The backend verifies the placeholder count and parameter count before binding with `PreparedStatement`; mismatches are rejected to prevent binding the wrong values.
+- A bookmark copies the template into `bookmarks/` and stores the data source, export model, parameterized plan, and parameter defaults in `report_bookmark`. Deleting the source conversation/template does not break the bookmark, but bookmarks remain isolated by `user_id` and re-generation re-checks data-source authorization.
+- A single prompt over `max-prompt-chars` or a conversation over its resolved context budget returns `400 / INPUT_LIMIT`; the frontend then offers a rollover conversation that reuses the template and summary.
+
 ### Conversation memory and CORS
 
 ```yaml
@@ -407,9 +466,10 @@ The metadata schema is defined in `src/main/resources/db/rinbidb-schema.sql` and
 | `stat_rule` | Reusable statistical rule for one data source. |
 | `stat_rule_input_field` | Tables and fields used by a rule, deleted with the rule. |
 | `report_template` | Imported Excel template for an intelligent report conversation: display name, stored file name, sheet summary, latest execution plan, and owner. One template per conversation. |
-| `report_file` | Metadata and ownership of generated report files, including the originating `template_id`; the binary lives under `agent.report.storage-dir`. |
+| `report_file` | Metadata and ownership of generated report files, including the originating `template_id`, the actual `database_key`, the export model `model_name`, and the turn's `plan_json`; the binary lives under `agent.report.storage-dir`. |
+| `report_bookmark` | Report bookmark: generated title (`template name_model name报表导出`), export model `model_name`, summary, independent template snapshot, actual data source, parameterized `plan_json`, source file/conversation, run count, and last generation time. |
 
-> Upgrade note: the schema is only created idempotently at startup (`CREATE TABLE IF NOT EXISTS`) and never adds columns to existing tables. If an older `llm_model` table lacks the `top_p` column, run `DROP TABLE llm_model;` before starting so the new definition applies, then re-enter the models in the admin console — or run `ALTER TABLE llm_model ADD COLUMN top_p DOUBLE NULL AFTER temperature;` to keep the existing rows.
+> Upgrade note: the schema is created idempotently at startup (`CREATE TABLE IF NOT EXISTS`) and also runs idempotent `ALTER TABLE ... ADD COLUMN` statements for older metadata databases (for example `report_file.database_key` / `model_name` / `plan_json`, `report_bookmark.model_name`, and `llm_model.context_window_chars`). If the database account lacks `ALTER`, run the corresponding statements manually before starting; existing rows are preserved.
 
 Important `data_source` fields:
 
@@ -545,17 +605,55 @@ Chat request:
 | `POST` | `/templates` | `multipart/form-data` with `file` (`.xlsx` / `.xls`, max 10MB) and optional `conversationId`. Persists the template, creates the report conversation, and returns `templateId`, `templateName`, `downloadUrl`, and `sheetSummary`. Re-uploading for the same conversation returns `400`. |
 | `GET` | `/templates` | List templates imported by the current user so they can be downloaded again. |
 | `GET` | `/templates/{templateId}` | Download a template. Only the owner can access it; missing records or files return `404`. |
-| `POST` | `/chat` | JSON body with `conversationId` (required), optional `templateId`, `question`, `database`, and `ruleIds`. Generates or adjusts the report and returns a `ChatResponse` containing `report`, `template`, `promptChars`, `inputChars`, and `inputLimit`. Exceeding the input budget returns `400 / INPUT_LIMIT`. |
+| `POST` | `/chat` | JSON body with `conversationId` (required), optional `templateId`, `question`, `database`, and `ruleIds`. Generates or adjusts the report and returns a `ChatResponse` containing `report`, `template`, `sqlSpecs` (aliases, placeholder SQL when exposed, and parameters), `promptChars`, `inputChars`, and `inputLimit`. Exceeding the input budget returns `400 / INPUT_LIMIT`. |
 | `POST` | `/generate` | Legacy one-shot endpoint: equivalent to `POST /templates` followed by `POST /chat`. The template is still persisted and a report conversation is created. |
 | `GET` | `/files/{fileId}` | Download a generated report file. Only the owner can access it; missing records or files return `404`. |
+| `POST` | `/bookmarks` | Bookmark a report. Body: `{"fileId":128}`. The title is generated as `template name_model name报表导出`; the export model, summary, template snapshot, actual data source, and the turn's plan are stored; returns the bookmark view with `modelName`, `summary`, and `params`. |
+| `GET` | `/bookmarks?page=1&size=10&title=&template=&database=&startDate=&endDate=` | Paginated bookmarks for the current user; returns `{ items, total, page, size }` and caps `size` at 100. Optional filters: bookmark title keyword, template-name keyword, data-source key, and a bookmark-date range (`startDate` / `endDate` in `yyyy-MM-dd`, end date inclusive). |
+| `GET` | `/bookmarks/{bookmarkId}` | Bookmark detail. |
+| `DELETE` | `/bookmarks/{bookmarkId}` | Delete a bookmark and its template snapshot; returns `204`. |
+| `POST` | `/bookmarks/{bookmarkId}/generate` | Re-generate with new values only: `{"params":[{"name":"year","value":"2027"}]}`. Reuses the saved SQL/template/data source and returns a `ChatResponse` with a new `report`; no model call. |
+| `GET` | `/bookmarks/{bookmarkId}/template` | Download the bookmark's template snapshot. |
 
 **Report flow**
 
 1. Upload a template (`POST /templates`) — it is parsed with Apache POI and written to `<storage-dir>/templates`, and the metadata row is inserted into `report_template`.
 2. Send a requirement (`POST /chat`) — the prompt contains the database schema, the template structure, the last `agent.report.history-exchanges` exchanges, and the previous plan stored in `report_template.plan_json`.
-3. The model returns a complete `ReportPlan` (`sqls`, `cells`, `tables`, `summary`, `feasible`). Every SQL statement is validated again and executed through `QueryExecutor`; coordinates, sheet names, column names, and merged regions are re-checked before POI fills the template.
-4. Each successful turn writes a new `report_file` row (`template_id` records the source template), updates `plan_json`, and adds `promptChars` to `chat_conversation.input_chars`.
-5. Templates and generated files are per-user resources; download URLs always require the bearer token, so the frontend fetches a Blob first.
+3. The model returns a complete `ReportPlan` (`sqls`, `cells`, `tables`, `summary`, `feasible`). User filter values must be written as `?` placeholders with ordered `sqls[].params`; the backend verifies that the placeholder count equals the parameter count.
+4. Every SQL statement is validated again and executed through `QueryExecutor`. Statements with parameters use `PreparedStatement` binding (NUMBER / DATE / BOOLEAN are converted; STRING is bound as-is); coordinates, sheet names, column names, and merged regions are re-checked before POI fills the template.
+5. Each successful turn writes a new `report_file` row (`template_id`, `database_key`, export `model_name`, and the turn's `plan_json`), updates the template `plan_json`, and adds `promptChars` to `chat_conversation.input_chars`.
+6. A bookmark copies the template into `<storage-dir>/bookmarks` and stores the export model, data source, plan, and parameters in `report_bookmark`. Its title is `template name_model name报表导出`, and the plan summary is stored separately for the summary column. Re-generation executes the saved plan with new values and the saved fill mappings without calling the model. `sqlSpecs[].sql` is only returned when `agent.sql.expose-sql=true`; `params` is always returned.
+7. Templates, reports, and bookmarks are per-user resources; download URLs always require the bearer token, so the frontend fetches a Blob first.
+
+**Input limits and multi-turn adjustments**
+
+- A single prompt over `agent.report.max-prompt-chars`, or a conversation over its resolved context budget (`llm_model.context_window_chars`, falling back to `agent.report.max-conversation-chars`), returns `400 / INPUT_LIMIT` with the current usage and limit.
+- At `agent.context.warn-ratio` (75% by default) the frontend asks whether to create a rollover conversation. The new conversation copies the same template, reuses the data source and rules, and stores the previous summary in `context_summary`.
+- The frontend shows `context usage x / y characters (percentage)` in the template panel and below the composer, highlighting it near the threshold; an `INPUT_LIMIT` response also offers the rollover flow.
+- Users can adjust a report by describing the difference (for example “reorder by month and add a year-over-year column” or “only count completed orders”). The model should keep unchanged SQL aliases, coordinates, and column order to reduce structural drift.
+- The data source and statistical rules can change from turn to turn. Rules only constrain the SQL calculation logic and never participate in POI filling.
+
+**Session restore**
+
+- Report conversations share `chat_conversation` / `chat_message` with data Q&A but are separated by `feature_type`; `GET /api/history/conversations?feature=REPORT` returns only report conversations.
+- Conversation detail also returns `featureType`, `template` (`templateId` / `templateName` / `downloadUrl` / `sheetSummary`), `contextSummary`, `inputChars`, `inputLimit`, and `warnRatio`, so the frontend can restore messages, the template card, the input budget, and the rollover summary.
+- Deleting a report conversation deletes its `report_template` row and template file. Existing `report_file` rows are kept and remain downloadable by their owner; bookmark template snapshots are independent.
+
+**Template conventions**
+
+- Coordinates are always Excel 1-based row/column numbers; `startRow` / `startCol` point to the first data row and first column of a table region.
+- `{{field name}}` marks an author-defined fill point and must get a `cell` mapping whose `column` matches the placeholder name. Only the `{{...}}` text itself is replaced; fixed text in the same cell is preserved (for example `{{year}} sales report` becomes `2026 sales report`). If placeholders and fixed text are mixed, the result is written as text and numeric cell formats no longer apply; put a numeric placeholder in its own cell when the number format matters.
+- A placeholder inside a merged region uses the top-left address of that region. A `cell` mapping must not target a non-top-left merged cell.
+- Table `columns` must follow the template headers. Columns that do not exist in the template are ignored with a warning, and template formulas in data rows are copied and recalculated row by row.
+
+**Sample templates**
+
+The repository provides two templates for manual verification:
+
+- [`../samples/智能报表上传模板样例.xlsx`](../samples/智能报表上传模板样例.xlsx): one sheet and one table with a merged title, `{{placeholders}}`, headers, an expandable data row, and a template formula (`average order value = sales amount / order count`). It verifies upload → rule injection → report generation → download, and that formula columns are copied and recalculated rather than overwritten.
+- [`../samples/股票数据报表模板样例.xlsx`](../samples/股票数据报表模板样例.xlsx): three sheets and five tables based on stock test data, covering multiple tables per sheet and content below a table shifting down as rows expand.
+
+See [`../samples/README.md`](../samples/README.md) for the detailed structure, test data preparation, and recommended requirements.
 
 **Prompt budget**
 
@@ -747,7 +845,7 @@ Build the executable jar:
 
 ```bash
 mvn clean package
-java -jar target/RinBIBackend-2.1.0.jar
+java -jar target/RinBIBackend-2.1.1.jar
 ```
 
 The build excludes DevTools from the executable archive. Production configuration should be supplied through environment variables or an external profile, not by editing the packaged jar.
@@ -764,7 +862,7 @@ src/main/java/org/rin/
 ├─ db/                       # Data-source registry, schema metadata, SQL guard and query execution
 ├─ history/                  # Conversation/message persistence, rollover and summaries
 ├─ model/                    # llm_model entity/mapper, runtime snapshot, per-user resolution, admin API
-├─ report/                   # Excel reports: template store, plan validation, POI filling, file records
+├─ report/                   # Excel reports: template store, plan validation, POI filling, file records, bookmarks, bookmark snapshots
 ├─ rule/                     # Statistical-rule service, entities, mappers and DTOs
 ├─ security/                 # AES-GCM encryption for data-source passwords
 ├─ exception/                # Business exceptions

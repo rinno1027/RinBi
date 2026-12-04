@@ -112,6 +112,15 @@
               </div>
               <button
                 type="button"
+                class="report-favorite"
+                :disabled="bookmarking || bookmarked"
+                :title="bookmarked ? '已收藏，可在右上角报表收藏中查看' : '收藏此报表，之后可修改参数直接重新生成'"
+                @click="handleCreateBookmark"
+              >
+                {{ bookmarked ? '已收藏' : bookmarking ? '收藏中…' : '收藏' }}
+              </button>
+              <button
+                type="button"
                 class="report-download"
                 :disabled="downloading"
                 @click="handleDownloadReport"
@@ -200,15 +209,41 @@
               </span>
             </div>
 
-            <div v-if="response.sql" class="sql-block">
+            <div v-if="response.sql || sqlParamGroups.length" class="sql-block">
               <div class="sql-head">
                 <button type="button" class="sql-toggle" @click="sqlOpen = !sqlOpen">
                   <span class="chevron" :class="{ open: sqlOpen }">›</span>
-                  {{ sqlOpen ? '收起执行 SQL' : '查看执行 SQL' }}
+                  {{
+                    sqlOpen
+                      ? response.sql
+                        ? '收起执行 SQL'
+                        : '收起 SQL 参数'
+                      : response.sql
+                        ? '查看执行 SQL'
+                        : '查看 SQL 参数'
+                  }}
                 </button>
-                <button type="button" class="sql-copy" @click="copySql">复制</button>
+                <button v-if="response.sql" type="button" class="sql-copy" @click="copySql">
+                  复制
+                </button>
               </div>
-              <pre v-show="sqlOpen" class="sql-code"><code>{{ response.sql }}</code></pre>
+              <pre v-if="response.sql" v-show="sqlOpen" class="sql-code"><code>{{ response.sql }}</code></pre>
+              <div v-show="sqlOpen && sqlParamGroups.length" class="sql-params">
+                <div
+                  v-for="group in sqlParamGroups"
+                  :key="group.alias"
+                  class="sql-param-group"
+                >
+                  <span class="sql-param-alias">{{ group.alias }}</span>
+                  <span
+                    v-for="param in group.params"
+                    :key="`${group.alias}-${param.name}`"
+                    class="sql-param-chip"
+                  >
+                    {{ param.label || param.name }}={{ param.value }}
+                  </span>
+                </div>
+              </div>
             </div>
 
             <QueryResultTable
@@ -231,7 +266,11 @@ import QueryResultTable from './QueryResultTable.vue'
 import { renderMarkdown } from '../utils/markdown'
 import { exportAnswerPdf } from '../utils/pdf'
 import { formatElapsed, formatFileSize, formatTime, statusMeta } from '../utils/format'
-import { downloadReportFile, downloadReportTemplate } from '../api/report'
+import {
+  createReportBookmark,
+  downloadReportFile,
+  downloadReportTemplate
+} from '../api/report'
 
 // ECharts 体积较大，仅在本次回答包含图表时才加载对应 chunk。
 const ChartPanel = defineAsyncComponent(() => import('./ChartPanel.vue'))
@@ -250,6 +289,8 @@ const chartPanelRef = ref(null)
 const exporting = ref(false)
 const downloading = ref(false)
 const downloadingTemplate = ref(false)
+const bookmarking = ref(false)
+const bookmarked = ref(false)
 
 const response = computed(() => props.message.response || {})
 const isStreaming = computed(() => Boolean(props.message.streaming))
@@ -275,6 +316,28 @@ const report = computed(() => {
 const reportKind = computed(() =>
   /\.xls$/i.test(report.value?.fileName || '') ? 'XLS' : 'XLSX'
 )
+// 报表 SQL 的入参：模型把用户筛选值抽成 ? 占位符，这里按 SQL 别名展示当前绑定值。
+const sqlParamGroups = computed(() => {
+  const specs = Array.isArray(response.value.sqlSpecs) ? response.value.sqlSpecs : []
+  return specs
+    .map((spec) => {
+      const seen = new Set()
+      const params = Array.isArray(spec.params)
+        ? spec.params.filter((param) => {
+            if (!param || !param.name) {
+              return false
+            }
+            if (seen.has(param.name)) {
+              return false
+            }
+            seen.add(param.name)
+            return true
+          })
+        : []
+      return { alias: spec.alias || 'sql', params }
+    })
+    .filter((group) => group.params.length)
+})
 // 智能报表会话绑定的模板；数据问答消息不会带 template。
 const template = computed(() => {
   const value = response.value.template
@@ -369,6 +432,17 @@ const errorDetail = computed(() => {
   return httpStatus ? `HTTP ${httpStatus}` : ''
 })
 
+// 报表出现 SQL 参数时自动展开追踪区，方便用户确认本次使用的入参。
+watch(
+  () => response.value.sqlSpecs,
+  (specs) => {
+    if (Array.isArray(specs) && specs.some((spec) => spec && spec.params && spec.params.length)) {
+      sqlOpen.value = true
+    }
+  },
+  { immediate: true, deep: true }
+)
+
 // 思考结束后自动收起，保留入口方便用户回看。
 watch(isStreaming, (streaming, wasStreaming) => {
   if (wasStreaming && !streaming && hasReasoning.value) {
@@ -432,6 +506,22 @@ async function handleDownloadReport() {
     ElMessage.error(error && error.message ? `下载失败：${error.message}` : '报表下载失败，请稍后重试')
   } finally {
     downloading.value = false
+  }
+}
+
+async function handleCreateBookmark() {
+  if (!report.value || bookmarking.value || bookmarked.value) {
+    return
+  }
+  bookmarking.value = true
+  try {
+    await createReportBookmark({ fileId: report.value.fileId })
+    bookmarked.value = true
+    ElMessage.success('已收藏，可在右上角“报表收藏”中修改参数并重新生成')
+  } catch (error) {
+    ElMessage.error(error && error.message ? `收藏失败：${error.message}` : '收藏失败，请稍后重试')
+  } finally {
+    bookmarking.value = false
   }
 }
 

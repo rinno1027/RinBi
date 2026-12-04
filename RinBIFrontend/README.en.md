@@ -1,12 +1,19 @@
 # RinBI Frontend
 
-**v2.1** · Efficient, reliable, and secure web client for data Q&A and intelligent reports
+**v2.1.1** · Web client for data Q&A, parameterized intelligent reports, and report bookmarks
 
 [Chinese](./README.md) | **English**
 
-RinBI Frontend is the web client for the RinBI natural-language data assistant. After signing in, users can switch between two features in the header: **Data Q&A** asks questions in natural language and receives a streamed explanation plus a structured result table, optional SQL tracing, and optional ECharts visualizations; **Intelligent report** uploads an Excel template (persisted on the server and downloadable again), generates an Excel report from a natural-language requirement, and keeps refining that same report conversation — every turn produces a new `.xlsx` file. The two features have independent conversation IDs, history lists, and messages. The backend owns authentication, SQL safety checks, query execution, conversation persistence, data-source authorization, and statistical rules.
+RinBI Frontend is the web client for the RinBI natural-language data assistant. After signing in, users can switch between two features in the header: **Data Q&A** asks questions in natural language and receives a streamed explanation plus a structured result table, optional SQL tracing, and optional ECharts visualizations; **Intelligent report** uploads an Excel template (persisted on the server and downloadable again), generates an Excel report from a natural-language requirement, and keeps refining that same report conversation — every turn produces a new `.xlsx` file. Generated reports can be bookmarked and re-exported from the dedicated **Report bookmarks** page with new parameter values, without calling the model. The two features have independent conversation IDs, history lists, and messages. The backend owns authentication, SQL safety checks, query execution, conversation persistence, data-source authorization, and statistical rules.
 
 This document describes the frontend only. Backend setup and API details are in [RinBIBackend/README.en.md](../RinBIBackend/README.en.md).
+
+## v2.1.1 highlights
+
+- **Parameterized SQL display**: the report SQL block shows the `?` parameters by alias (for example `Year=2026`) so users can verify the values extracted from the question.
+- **One-click bookmark**: a **Bookmark** button on every report card saves a template snapshot, the actual data source, and the parameterized plan; deleting the original conversation does not break it.
+- **Header bookmark manager**: the new **Report bookmarks** entry opens a dedicated page (not a dialog) with paginated title, summary, template, data source, parameters, bookmark time, and last generation time; it supports template download and deletion. The title is generated as `template name_model name报表导出`, and the original report summary is shown in a separate summary column.
+- **Re-run with new values**: edit parameters in the dialog and click **Generate and download**. The frontend sends only parameter values, and the backend re-executes the saved SQL plan and template without calling the model.
 
 ## v2.1 highlights
 
@@ -17,6 +24,7 @@ This document describes the frontend only. Backend setup and API details are in 
 
 ## Table of contents
 
+- [v2.1.1 highlights](#v211-highlights)
 - [v2.1 highlights](#v21-highlights)
 - [Features](#features)
 - [Tech stack](#tech-stack)
@@ -46,6 +54,7 @@ This document describes the frontend only. Backend setup and API details are in 
 - Per-data-source statistical-rule picker, selected by default and limited to 50 rules.
 - Excel template upload persisted on the server, with a template panel, re-download, and “my templates” list.
 - Report conversations that can be adjusted in natural language after generation; one template per conversation.
+- Parameterized report display and bookmarks: inspect the current `?` parameters, bookmark a generated result, and re-export later with new values from the paginated bookmark manager without calling the model.
 - Context-usage indicator for both features, a confirmation at `warnRatio` (75% by default), and one-click rollover that creates a new conversation with the previous summary; report rollover reuses the same template.
 - Structured result tables with pagination and optional SQL tracing.
 - Multiple responsive ECharts charts generated only from allow-listed `ChartSpec` fields.
@@ -66,7 +75,7 @@ This document describes the frontend only. Backend setup and API details are in 
 
 - Bearer token attached to every request; `401` clears the session; the admin console is only available to administrators.
 - Markdown answers sanitized with DOMPurify; chart JSON is stripped during streaming and only allow-listed fields are used.
-- Template/report downloads fetch an authenticated Blob before saving; one template per conversation and ownership checks are enforced by the backend.
+- Template/report downloads fetch an authenticated Blob before saving; one template per conversation and ownership checks are enforced by the backend. Bookmarks and their template snapshots are per user, re-generation re-checks data-source authorization, and SQL is validated as read-only with `PreparedStatement` parameter binding.
 - Conversations, reports, history, and model preferences are scoped to the current user; no database credentials are stored in the frontend.
 
 ## Tech stack
@@ -129,7 +138,7 @@ The frontend reads Vite variables from `.env.local` during development and from 
 
 ```text
 src/
-├─ App.vue                    # Authentication, feature switch, chat/report state, SSE flow, model picker and layout
+├─ App.vue                    # Authentication, feature switch, chat/report state, SSE flow, bookmark entry, model picker and layout
 ├─ main.js                    # Vue application entry point
 ├─ api/
 │  ├─ http.js                 # API base URL, JSON request helper, ApiError and 401 handling
@@ -138,7 +147,7 @@ src/
 │  ├─ models.js               # Selectable models, current-user preference and admin model CRUD
 │  ├─ history.js              # Conversation list (filtered by DATA_QA / REPORT), detail and deletion
 │  ├─ rules.js                # Rule pagination, detail, options and CRUD
-│  ├─ report.js               # Template upload/download, report conversation turns, report download
+│  ├─ report.js               # Template upload/download, report turns, report download, bookmarks and parameterized re-generation
 │  └─ agent.js                # Health, data sources, SSE chat and conversation clearing
 ├─ components/
 │  ├─ LoginView.vue           # Login/registration form and validation
@@ -147,7 +156,8 @@ src/
 │  ├─ DataSourcePanel.vue     # Admin data-source CRUD and per-user authorization dialog
 │  ├─ ModelPanel.vue          # Admin model list, CRUD and protocol/sampling-parameter editor
 │  ├─ RulePanel.vue           # Rule list, filters, editor and input-field maintenance
-│  ├─ ChatMessage.vue         # One answer, Markdown, charts, table, template and report cards
+│  ├─ ChatMessage.vue         # One answer, Markdown, charts, table, template/report cards, bookmark action and SQL parameters
+│  ├─ ReportBookmarkPanel.vue # Bookmark page: paginated list, summary column, template download, deletion and parameterized re-generation
 │  ├─ ChartPanel.vue          # Converts ChartSpec entries into ECharts options
 │  ├─ ChartCanvas.vue         # ECharts instance lifecycle and resize handling
 │  └─ QueryResultTable.vue    # Result table pagination and SQL tracing
@@ -159,7 +169,7 @@ src/
    └─ pdf.js                  # On-demand PDF export of the answer and charts
 ```
 
-The app is a single-page application without a client-side router. `App.vue` switches between the chat workspace, the admin console (users / data sources / models / rules tabs), and the rules page.
+The app is a single-page application without a client-side router. `App.vue` switches between the chat workspace, the report-bookmark page, the admin console (users / data sources / models / rules tabs), and the rules page.
 
 ## Authentication and session handling
 
@@ -285,10 +295,22 @@ Switching the header to **Intelligent report** uses a separate conversation ID (
 3. On success the app silently restores the conversation from the server, so the message area shows the “template imported” message plus a template download card, and the sidebar shows the template name, sheet summary, and context usage.
 4. Describe the requirement and click **Send**. The app calls `POST /api/report/chat` with `conversationId`, `templateId`, `question`, `database`, and `ruleIds`. `ruleIds` is sent only when a data source is explicitly selected.
 5. Report generation reuses the `sending` state: the input, send button, rule picker, and template upload are disabled, and the placeholder message says the model is parsing the template and filling Excel.
-6. The response has the same shape as the chat `done` event plus `template`, `promptChars`, `inputChars`, `inputLimit`, and `warnRatio`. Report and template downloads fetch a Blob with the bearer token before saving.
+6. The response has the same shape as the chat `done` event plus `template`, `promptChars`, `inputChars`, `inputLimit`, and `warnRatio`. The `sqlSpecs` array exposes each SQL alias, the placeholder SQL (when SQL exposure is enabled), and its ordered parameters. Report and template downloads fetch a Blob with the bearer token before saving.
 7. Continue sending adjustments after a report is generated (change dimensions, add or remove columns, adjust the calculation rules). Each turn produces a new Excel file, and unchanged parts usually keep their SQL aliases and cell coordinates.
 8. When cumulative input reaches `warnRatio` (75% by default), the app asks whether to create a rollover conversation. On approval it calls `POST /api/conversations/rollover`; the new conversation reuses the same template, data source, and rules and shows the previous summary.
 9. When the backend returns `400 / INPUT_LIMIT`, the app offers the same rollover flow; cancelling leaves a hint that a new conversation is required.
+10. A generated report card has a **Bookmark** action that calls `POST /api/report/bookmarks`. The header **Report bookmarks** entry opens a dedicated page that loads `GET /api/report/bookmarks` page by page and lists generated title, summary, template, data source, parameters, bookmark time, and last generation time.
+11. Click **Generate report** on a bookmark to open a parameter form prefilled with the saved values. **Generate and download** sends only `{ name, value }` entries to `POST /api/report/bookmarks/{id}/generate`; on success the new Excel file downloads automatically and a manual download button remains if automatic download fails.
+12. Bookmarks can be deleted (including the template snapshot). Editing parameters does not mutate the bookmark, so the next open still shows the original defaults.
+
+### Report bookmarks
+
+- Every successfully generated report card exposes **Bookmark** and **Download Excel**. Bookmarking does not require the model and works for any report whose plan contains a `params` definition.
+- The header **Report bookmarks** button switches to the full-page `ReportBookmarkPanel.vue`; the list is paginated (`page` / `size`, backend caps `size` at 100) and shows the generated title (template name_model name报表导出), summary, template, actual data source, parameters, bookmark time, and last generation time.
+- **Generate report** opens a parameter form. NUMBER, DATE, and BOOLEAN types show a matching placeholder hint; all values are sent as strings and converted by the backend before `PreparedStatement` binding.
+- Re-generation reuses the saved SQL plan, template snapshot, and fill mappings. The frontend does not call `/api/report/chat`, so no model tokens are consumed.
+- The page filters by bookmark-title keyword, template-name keyword, data-source key, and bookmark-date range. The data-source picker uses the current user's authorized sources; dates are sent as `startDate` / `endDate` (`yyyy-MM-dd`, end date inclusive), and pagination keeps the active filters.
+- Template download goes through `GET /api/report/bookmarks/{id}/template` with the bearer token and a Blob save; deletion calls `DELETE /api/report/bookmarks/{id}` and removes the snapshot.
 
 ### Context rollover
 

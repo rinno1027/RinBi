@@ -19,6 +19,8 @@ import java.sql.Array;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.Connection;
+import java.sql.Date;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -26,9 +28,11 @@ import java.sql.SQLRecoverableException;
 import java.sql.SQLTransientException;
 import java.sql.SQLXML;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -63,6 +67,33 @@ public class QueryExecutor {
             )
     )
     public QueryResult execute(Long userId, String databaseKey, String rawSql) {
+        return run(userId, databaseKey, rawSql, List.of());
+    }
+
+    /**
+     * 使用 PreparedStatement 执行带 {@code ?} 占位符的只读 SQL。
+     *
+     * <p>报表的取数 SQL 会把用户参数从 SQL 中剥离为占位符，这里按顺序绑定参数；
+     * 只读校验、超时、最大行数与瞬时异常重试与 {@link #execute} 完全一致。</p>
+     *
+     * @param parameters 按 SQL 中 {@code ?} 出现顺序排列的参数
+     */
+    @Retryable(
+            include = {RecoverableDataAccessException.class},
+            maxAttemptsExpression = "${agent.sql.retry-max-attempts:3}",
+            backoff = @Backoff(
+                    delayExpression = "${agent.sql.retry-backoff-millis:500}",
+                    multiplier = 2.0D
+            )
+    )
+    public QueryResult executePrepared(Long userId, String databaseKey, String rawSql,
+                                       List<SqlParameter> parameters) {
+        return run(userId, databaseKey, rawSql,
+                parameters == null ? List.of() : parameters);
+    }
+
+    private QueryResult run(Long userId, String databaseKey, String rawSql,
+                            List<SqlParameter> parameters) {
         // 二次校验，确保任何调用方都无法绕过只读限制。
         String sql = sqlGuard.validate(rawSql);
         ChatTask task = ChatTask.currentOrNull();
@@ -80,22 +111,30 @@ public class QueryExecutor {
         String resolvedKey = definition.getKey();
         DataSource dataSource = databaseRegistry.getDataSource(definition);
         // 打印模型生成并即将执行的 SQL，带上用户与模型信息，便于按用户/模型追踪。
-        log.info("模型执行 SQL: userId={}, model={}, database={}, sql={}",
-                userId, ModelContext.describeCurrent(), resolvedKey, sql);
+        log.info("模型执行 SQL: userId={}, model={}, database={}, params={}, sql={}",
+                userId, ModelContext.describeCurrent(), resolvedKey, parameters.size(), sql);
         try (Connection connection = dataSource.getConnection()) {
             setReadOnly(connection);
-            try (Statement statement = connection.createStatement()) {
-                // 登记取消动作：用户点击停止或 SSE 断开时直接取消语句，尽快归还数据库连接。
-                registerCancellation(statement);
-                statement.setMaxRows(maxRows + 1);
-                statement.setQueryTimeout(queryTimeout);
-                try {
-                    statement.setFetchSize(100);
-                } catch (SQLException e) {
-                    // 部分驱动不支持 fetchSize，不影响查询。
-                    log.debug("设置 fetchSize 失败（驱动不支持时忽略）: {}", safeMessage(e));
+            if (parameters.isEmpty()) {
+                try (Statement statement = connection.createStatement()) {
+                    // 登记取消动作：用户点击停止或 SSE 断开时直接取消语句，尽快归还数据库连接。
+                    registerCancellation(statement);
+                    configureStatement(statement, maxRows, queryTimeout);
+                    try (ResultSet resultSet = statement.executeQuery(sql)) {
+                        return readResult(resolvedKey, sql, resultSet, maxRows, maxChars, start);
+                    }
                 }
-                try (ResultSet resultSet = statement.executeQuery(sql)) {
+            }
+            int placeholders = SqlPlaceholders.count(sql);
+            if (placeholders != parameters.size()) {
+                throw new SqlExecutionException("SQL 占位符数量（" + placeholders
+                        + "）与参数数量（" + parameters.size() + "）不一致");
+            }
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                registerCancellation(statement);
+                configureStatement(statement, maxRows, queryTimeout);
+                bindParameters(statement, parameters);
+                try (ResultSet resultSet = statement.executeQuery()) {
                     return readResult(resolvedKey, sql, resultSet, maxRows, maxChars, start);
                 }
             }
@@ -116,6 +155,77 @@ public class QueryExecutor {
             throw new SqlExecutionException(
                     "模型生成的 SQL 执行失败（可能是模型规划错误，如表/字段不存在或语法不正确）", e);
         }
+    }
+
+    /**
+     * 统一设置超时、最大行数与 fetchSize；部分驱动不支持 fetchSize 时忽略。
+     */
+    private void configureStatement(Statement statement, int maxRows, int queryTimeout)
+            throws SQLException {
+        statement.setMaxRows(maxRows + 1);
+        statement.setQueryTimeout(queryTimeout);
+        try {
+            statement.setFetchSize(100);
+        } catch (SQLException e) {
+            // 部分驱动不支持 fetchSize，不影响查询。
+            log.debug("设置 fetchSize 失败（驱动不支持时忽略）: {}", safeMessage(e));
+        }
+    }
+
+    /**
+     * 按模型声明的类型绑定参数；无法转换时回退为字符串，交由数据库做隐式转换。
+     */
+    private void bindParameters(PreparedStatement statement, List<SqlParameter> parameters)
+            throws SQLException {
+        for (int i = 0; i < parameters.size(); i++) {
+            SqlParameter parameter = parameters.get(i);
+            int index = i + 1;
+            String value = parameter == null ? null : parameter.getValue();
+            if (value == null) {
+                // 使用无类型 NULL，避免 PostgreSQL 等数据库把参数推断为 VARCHAR
+                // 后与数值/日期列比较时报类型不匹配。
+                statement.setObject(index, null);
+                continue;
+            }
+            String type = parameter.normalizedType();
+            switch (type) {
+                case SqlParameter.TYPE_NUMBER -> {
+                    try {
+                        statement.setBigDecimal(index, new java.math.BigDecimal(value.trim()));
+                    } catch (NumberFormatException e) {
+                        statement.setString(index, value);
+                    }
+                }
+                case SqlParameter.TYPE_DATE -> {
+                    if (!bindDate(statement, index, value)) {
+                        statement.setString(index, value);
+                    }
+                }
+                case SqlParameter.TYPE_BOOLEAN -> statement.setBoolean(index, parseBoolean(value));
+                default -> statement.setString(index, value);
+            }
+        }
+    }
+
+    private boolean bindDate(PreparedStatement statement, int index, String value)
+            throws SQLException {
+        String normalized = value.trim().replace('T', ' ');
+        try {
+            if (normalized.contains(":")) {
+                statement.setTimestamp(index, Timestamp.valueOf(normalized));
+            } else {
+                statement.setDate(index, Date.valueOf(normalized));
+            }
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private boolean parseBoolean(String value) {
+        String normalized = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+        return "1".equals(normalized) || "true".equals(normalized)
+                || "yes".equals(normalized) || "y".equals(normalized);
     }
 
     /**
@@ -322,6 +432,15 @@ public class QueryExecutor {
                 userId, ModelContext.describeCurrent(), databaseKey, rawSql, e);
         throw new SqlExecutionException(
                 "数据库查询在重试后仍然失败（疑似数据库连接异常），请稍后重试", e);
+    }
+
+    /**
+     * {@link #executePrepared} 的恢复方法；参数必须与原方法完全一致。
+     */
+    @Recover
+    public QueryResult recoverPrepared(Exception e, Long userId, String databaseKey, String rawSql,
+                                       List<SqlParameter> parameters) {
+        return recover(e, userId, databaseKey, rawSql);
     }
 
     private String safeMessage(Throwable throwable) {

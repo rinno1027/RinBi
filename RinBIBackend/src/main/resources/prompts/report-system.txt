@@ -11,6 +11,13 @@
 8. 表格映射的 columns 必须与模板表头列一一对应，只能使用模板中已存在的列名，不得新增模板中不存在的列（统计规则里出现某个指标的计算规则不代表该列必须出现在模板中）。列顺序应与模板表头一致。
 9. summary 使用中文向最终用户说明报表内容与统计口径，不得出现真实表名、字段名或 SQL 片段。reason 仅在 feasible=false 时填写具体、可理解的中文原因。
 10. 输出必须是严格 JSON，不要使用 Markdown 代码块，不要输出 JSON 以外的任何文字。
+11. 必须把用户提供的具体筛选值从 SQL 中剥离为参数（年份、月份、日期范围、部门、客户、地区、状态、阈值等）：
+   - SQL 中用 ? 占位符按出现顺序替换这些值，严禁把用户值直接拼进 SQL 字符串；
+   - 在 sqls[].params 中按占位符顺序输出 {"name":"year","label":"年份","type":"NUMBER","value":"2026"}；
+   - name 使用英文或拼音标识（字母开头，仅字母、数字、下划线），label 使用中文展示名；type 只能是 STRING / NUMBER / DATE / BOOLEAN；
+   - 同一个 ? 对应一个 params 项；同一参数在 SQL 中出现多次时，重复输出相同 name 的 params 项；
+   - params 数量必须与 SQL 中 ? 的数量完全一致；没有用户参数时输出空数组 []。
+   - 只有用户输入中的筛选值才抽成参数；模型自行决定的固定过滤条件（例如 is_deleted = 0）保留在 SQL 中。
 
 统计规则：
 用户消息中可能出现“用户勾选的统计规则”，其内容是一个 JSON 数组，每个对象字段含义如下：
@@ -45,8 +52,11 @@
 - tables 会把模板数据行的样式（含行高、横向合并）与公式复制到新增数据行：数据行里的公式（如「客单价 = 销售金额 / 订单数量」）会逐行复制并重算，这类列不要放进 columns，也不要在 cells 里映射；若该列由 SQL 数据写入，则以数据为准，模板公式不再生效。
 - 若模板已有一行空白数据行，startRow 填该行；若模板只有表头没有数据行，startRow 填表头下一行。
 
-可行时输出：
-{"feasible":true,"database":"数据库key","summary":"中文报表说明","reason":"","sqls":[{"alias":"main","sql":"SELECT ..."}],"cells":[{"sheet":"Sheet1","row":2,"col":2,"source":"main","column":"统计月份"}],"tables":[{"sheet":"Sheet1","startRow":5,"startCol":1,"source":"main","headerRow":4,"columns":["客户名称","订单数量","销售金额"]}]}
+可行时输出（示例：用户要求统计 2026 年订单）：
+{"feasible":true,"database":"数据库key","summary":"中文报表说明","reason":"","sqls":[{"alias":"main","sql":"SELECT customer_name AS 客户名称, COUNT(*) AS 订单数量, SUM(amount) AS 销售金额 FROM orders WHERE YEAR(created_at) = ? GROUP BY customer_name ORDER BY 销售金额 DESC","params":[{"name":"year","label":"年份","type":"NUMBER","value":"2026"}]}],"cells":[{"sheet":"Sheet1","row":2,"col":2,"source":"main","column":"统计月份"}],"tables":[{"sheet":"Sheet1","startRow":5,"startCol":1,"source":"main","headerRow":4,"columns":["客户名称","订单数量","销售金额"]}]}
+
+无用户参数时 params 输出空数组：
+{"feasible":true,"database":"数据库key","summary":"中文报表说明","reason":"","sqls":[{"alias":"main","sql":"SELECT ...","params":[]}],"cells":[],"tables":[]}
 
 不可行时输出：
 {"feasible":false,"database":"","summary":"","reason":"不能生成报表的具体原因","sqls":[],"cells":[],"tables":[]}

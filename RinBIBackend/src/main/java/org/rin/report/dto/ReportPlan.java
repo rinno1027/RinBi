@@ -58,6 +58,42 @@ public class ReportPlan {
          */
         private String alias;
         private String sql;
+
+        /**
+         * 按 SQL 中 {@code ?} 出现顺序排列的入参定义。
+         *
+         * <p>模型必须把用户提供的筛选值（年份、月份、部门、客户等）从 SQL 中剥离为
+         * 占位符，并以该数组描述；后端使用 PreparedStatement 绑定，报表被收藏后
+         * 用户只需修改 value 即可重新生成，无需再次调用模型。</p>
+         */
+        private List<SqlParam> params = new ArrayList<>();
+    }
+
+    /**
+     * 一条 SQL 的占位符参数定义。
+     */
+    @Data
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class SqlParam {
+        /**
+         * 参数标识（字母开头，仅字母、数字、下划线），例如 year。
+         */
+        private String name;
+
+        /**
+         * 面向用户展示的参数名称，例如“年份”。
+         */
+        private String label;
+
+        /**
+         * 参数类型：STRING / NUMBER / DATE / BOOLEAN；用于 PreparedStatement 绑定。
+         */
+        private String type;
+
+        /**
+         * 本次生成报表时使用的参数值；收藏后用户可以修改。
+         */
+        private String value;
     }
 
     @Data

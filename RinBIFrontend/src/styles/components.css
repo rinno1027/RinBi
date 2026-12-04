@@ -274,6 +274,37 @@
   color: var(--brand);
 }
 
+/* 报表 SQL 参数：按别名展示当前绑定的用户入参 */
+.sql-params {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+
+.sql-param-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sql-param-alias {
+  color: #7c8ca3;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sql-param-chip {
+  padding: 2px 8px;
+  border: 1px solid #dbe6f5;
+  border-radius: 999px;
+  background: #fff;
+  color: #35507a;
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
 .chevron {
   display: inline-block;
   color: #96a5ba;
@@ -551,6 +582,30 @@
   opacity: 0.6;
 }
 
+/* 收藏按钮：与下载按钮区分，保存后可修改参数直接重新生成 */
+.report-favorite {
+  flex: none;
+  padding: 6px 13px;
+  border: 1px solid #b7e2cd;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f8f5f;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.report-favorite:hover:not(:disabled) {
+  border-color: #8fd0b1;
+  background: #eefaf4;
+}
+
+.report-favorite:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
 /* 报表会话模板卡片：与报表文件卡片区分颜色 */
 .template-card {
   border-color: #e6dcf7;
@@ -655,5 +710,179 @@
   width: 100%;
   height: auto;
   padding: 8px 10px 10px;
+}
+
+
+/* ---------------- Report bookmarks ---------------- */
+.bookmarks-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bookmarks-title {
+  flex: none;
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.bookmark-toolbar-hint {
+  color: #7c8ca3;
+  font-size: 12px;
+}
+
+.bookmark-filter-left {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.bookmark-filter-input {
+  width: 150px;
+}
+
+.bookmark-filter-source {
+  width: 150px;
+}
+
+.bookmark-filter-date {
+  width: 250px !important;
+}
+
+.bookmark-table .el-table__cell {
+  vertical-align: top;
+}
+
+.bookmark-title,
+.bookmark-template,
+.bookmark-database {
+  overflow: hidden;
+  color: #233b63;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookmark-summary-text {
+  color: #5a6c86;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.bookmark-muted {
+  color: #8b9ab0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.bookmark-params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bookmark-param {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 8px;
+  border: 1px solid #dbe6f5;
+  border-radius: 999px;
+  background: #f8fbff;
+  color: #35507a;
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookmark-generate-meta {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid #e4eaf4;
+  border-radius: 10px;
+  background: #f8fafd;
+}
+
+.bookmark-generate-title {
+  margin-bottom: 3px;
+  color: #233b63;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bookmark-generate-form .el-form-item {
+  margin-bottom: 14px;
+}
+
+.bookmark-param-type {
+  margin-left: 8px;
+  color: #a0adc0;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.bookmark-generate-hint {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f6f9fd;
+  color: #7c8ca3;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.bookmark-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid #b7e2cd;
+  border-radius: 10px;
+  background: #eefaf4;
+}
+
+.bookmark-result-name {
+  overflow: hidden;
+  color: #1f6d4d;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .bookmarks-page .admin-toolbar {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .bookmarks-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .bookmarks-heading .admin-toolbar-hint {
+    white-space: normal;
+  }
+
+  .bookmark-filter-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .bookmark-filter-left {
+    width: 100%;
+  }
+
+  .bookmark-generate-dialog {
+    width: 90% !important;
+  }
 }
 

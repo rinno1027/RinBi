@@ -11,12 +11,17 @@
       <div class="brand">
         <div class="brand-mark">R</div>
         <div class="brand-text">
-          <h1>RinBI {{ isReportMode ? '智能报表' : '数据问答' }}</h1>
+          <h1>
+            RinBI
+            {{ bookmarkMode ? '报表收藏' : isReportMode ? '智能报表' : '数据问答' }}
+          </h1>
           <p>
             {{
-              isReportMode
-                ? 'Excel 模板 → 只读取数 → 多轮调整报表'
-                : '自然语言 → 安全只读 SQL → 可视化结果'
+              bookmarkMode
+                ? '模板 + 填充计划 + 参数 → 快速重新导出'
+                : isReportMode
+                  ? 'Excel 模板 → 只读取数 → 多轮调整报表'
+                  : '自然语言 → 安全只读 SQL → 可视化结果'
             }}
           </p>
         </div>
@@ -49,6 +54,14 @@
           <span class="user-name">{{ currentUser.displayName || currentUser.username }}</span>
         </span>
         <button
+          type="button"
+          class="admin-toggle-button"
+          :class="{ active: bookmarkMode }"
+          @click="toggleBookmarkMode"
+        >
+          {{ bookmarkMode ? '返回问答' : '报表收藏' }}
+        </button>
+        <button
           v-if="isAdmin"
           type="button"
           class="admin-toggle-button"
@@ -67,7 +80,7 @@
           {{ ruleMode ? '返回问答' : '统计规则' }}
         </button>
         <button
-          v-if="!consoleMode && !ruleMode"
+          v-if="!consoleMode && !ruleMode && !bookmarkMode"
           type="button"
           class="clear-button"
           :disabled="sending || clearing || (!messages.length && !activeConversationId)"
@@ -94,6 +107,11 @@
       :current-user="currentUser"
       @close="handleRulePanelClose"
       @changed="handleRulesChanged"
+    />
+
+    <ReportBookmarkPanel
+      v-else-if="bookmarkMode"
+      @close="closeBookmarkPanel"
     />
 
     <div v-else class="app-body">
@@ -537,6 +555,7 @@ import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import AdminConsole from './components/AdminConsole.vue'
 import ChatMessage from './components/ChatMessage.vue'
 import LoginView from './components/LoginView.vue'
+import ReportBookmarkPanel from './components/ReportBookmarkPanel.vue'
 import RulePanel from './components/RulePanel.vue'
 import { deleteConversation, fetchDatabases, fetchHealth, sendQuestion, stopConversation } from './api/agent'
 import { fetchCurrentUser, logout } from './api/auth'
@@ -563,6 +582,7 @@ const loggingOut = ref(false)
 const consoleMode = ref(false)
 const consoleTab = ref('users')
 const ruleMode = ref(false)
+const bookmarkMode = ref(false)
 const modelOptions = ref([])
 const selectedModelId = ref(null)
 const loadingModels = ref(false)
@@ -836,6 +856,7 @@ function toggleRuleMode() {
   ruleMode.value = !ruleMode.value
   if (ruleMode.value) {
     consoleMode.value = false
+    bookmarkMode.value = false
   } else {
     refreshWorkspace()
   }
@@ -865,6 +886,7 @@ function toggleConsole() {
   if (consoleMode.value) {
     consoleTab.value = 'users'
     ruleMode.value = false
+    bookmarkMode.value = false
   } else {
     refreshWorkspace()
   }
@@ -875,7 +897,23 @@ async function closeConsole() {
   await refreshWorkspace()
 }
 
+/**
+ * 右上角“报表收藏”入口：切换到独立的收藏页面，支持分页、修改参数直接重新生成。
+ */
+function toggleBookmarkMode() {
+  bookmarkMode.value = !bookmarkMode.value
+  if (bookmarkMode.value) {
+    consoleMode.value = false
+    ruleMode.value = false
+  }
+}
+
+function closeBookmarkPanel() {
+  bookmarkMode.value = false
+}
+
 function openRuleManager() {
+  bookmarkMode.value = false
   if (isAdmin.value) {
     consoleTab.value = 'rules'
     consoleMode.value = true
@@ -1041,6 +1079,7 @@ function resetActiveConversation() {
  * 切换数据问答 / 智能报表：两个功能各自维护会话 id、历史列表与消息。
  */
 async function switchFeature(feature) {
+  bookmarkMode.value = false
   const next = feature === 'report' ? 'report' : 'chat'
   if (next === activeFeature.value) {
     return
@@ -1304,6 +1343,7 @@ async function handleAuthenticated(user) {
   authChecking.value = false
   consoleMode.value = false
   ruleMode.value = false
+  bookmarkMode.value = false
   resetRuleSelection()
   if (user) {
     currentUser.value = user
@@ -1333,6 +1373,7 @@ async function handleLogout() {
     currentUser.value = null
     consoleMode.value = false
     ruleMode.value = false
+    bookmarkMode.value = false
     resetRuleSelection()
     resetConversationState()
     historyList.value = []

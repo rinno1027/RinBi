@@ -1,9 +1,9 @@
 {
   "name": "rinbi-frontend",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "type": "module",
-  "description": "RinBI 数据问答助手前端（Vue 3 + Vite + Element Plus）",
+  "description": "RinBI 数据分析助手前端（Vue 3 + Vite + Element Plus）",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

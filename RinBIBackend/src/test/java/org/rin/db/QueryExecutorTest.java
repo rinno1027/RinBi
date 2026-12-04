@@ -15,6 +15,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,6 +120,28 @@ class QueryExecutorTest {
     }
 
     @Test
+    void executesPreparedStatementWithBoundParameters() {
+        QueryResult numberParam = queryExecutor.executePrepared(1L, "demo",
+                "SELECT id, name FROM demo_customer WHERE amount > ? ORDER BY id",
+                List.of(SqlParameter.of("15", SqlParameter.TYPE_NUMBER)));
+        assertEquals(2, numberParam.getRowCount());
+        assertEquals("2", numberParam.getRows().get(0).get(0));
+
+        QueryResult stringParam = queryExecutor.executePrepared(1L, "demo",
+                "SELECT id FROM demo_customer WHERE name = ?",
+                List.of(SqlParameter.of("Alice", SqlParameter.TYPE_STRING)));
+        assertEquals(1, stringParam.getRowCount());
+        assertEquals("1", stringParam.getRows().get(0).get(0));
+    }
+
+    @Test
+    void rejectsPreparedPlaceholderCountMismatch() {
+        assertThrows(SqlExecutionException.class, () -> queryExecutor.executePrepared(1L, "demo",
+                "SELECT id FROM demo_customer WHERE amount > ? AND id < ?",
+                List.of(SqlParameter.of("10", SqlParameter.TYPE_NUMBER))));
+    }
+
+    @Test
     void rejectsUnsafeSql() {
         assertThrows(UnsafeSqlException.class, () -> queryExecutor.execute(1L, "demo",
                 "UPDATE demo_customer SET name = 'x'"));
@@ -141,7 +164,8 @@ class QueryExecutorTest {
         assertNotNull(retryable, "execute 必须标注 @Retryable");
 
         Method recover = Arrays.stream(QueryExecutor.class.getDeclaredMethods())
-                .filter(method -> method.isAnnotationPresent(Recover.class))
+                .filter(method -> method.getName().equals("recover")
+                        && method.isAnnotationPresent(Recover.class))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("缺少 @Recover 恢复方法"));
 
@@ -156,6 +180,22 @@ class QueryExecutorTest {
         assertEquals(Arrays.asList(execute.getParameterTypes()),
                 Arrays.asList(Arrays.copyOfRange(recoverParameters, 1, recoverParameters.length)),
                 "@Recover 其余参数必须与原方法参数类型、顺序完全一致");
+    }
+
+    @Test
+    void preparedRecoverMethodSignatureMatchesRetryableMethod() throws Exception {
+        Method prepared = QueryExecutor.class.getMethod("executePrepared",
+                Long.class, String.class, String.class, List.class);
+        assertNotNull(prepared.getAnnotation(Retryable.class), "executePrepared 必须标注 @Retryable");
+        Method recover = Arrays.stream(QueryExecutor.class.getDeclaredMethods())
+                .filter(method -> method.getName().equals("recoverPrepared")
+                        && method.isAnnotationPresent(Recover.class))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("缺少 recoverPrepared 恢复方法"));
+        assertEquals(Arrays.asList(prepared.getParameterTypes()),
+                Arrays.asList(Arrays.copyOfRange(recover.getParameterTypes(), 1,
+                        recover.getParameterCount())),
+                "recoverPrepared 其余参数必须与 executePrepared 一致");
     }
 
     @Test

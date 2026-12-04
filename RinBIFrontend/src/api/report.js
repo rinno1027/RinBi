@@ -306,3 +306,100 @@ export function continueReport({
     { timeout: REPORT_TIMEOUT, timeoutMessage: '报表生成超时，请缩小统计范围后重试。' }
   )
 }
+/**
+ * 收藏一次报表生成结果：后端保存模板快照、实际数据源、带占位符的 SQL 与参数。
+ *
+ * @param {object} options
+ * @param {number} options.fileId 报表文件 id
+ * @param {string} [options.title] 收藏名称，留空时使用报表摘要
+ * @returns {Promise<object>} ReportBookmarkView
+ */
+export function createReportBookmark({ fileId, title } = {}) {
+  if (!fileId) {
+    return Promise.reject(new ApiError('报表文件不存在，无法收藏', { code: 'FILE_NOT_FOUND' }))
+  }
+  const payload = { fileId }
+  if (title) {
+    payload.title = title
+  }
+  return request('/api/report/bookmarks', {
+    method: 'POST',
+    body: payload,
+    timeout: 30000
+  })
+}
+
+/**
+ * 当前用户的报表收藏分页列表。
+ *
+ * @param {object} options
+ * @param {number} [options.page] 页码，从 1 开始
+ * @param {number} [options.size] 每页条数，后端最大 100
+ * @param {string} [options.title] 收藏名称关键字
+ * @param {string} [options.template] 模板名称关键字
+ * @param {string} [options.database] 数据源 key
+ * @param {string} [options.startDate] 收藏开始日期 yyyy-MM-dd（包含）
+ * @param {string} [options.endDate] 收藏结束日期 yyyy-MM-dd（包含）
+ * @returns {Promise<object>} PageResult
+ */
+export function fetchReportBookmarks({
+  page = 1,
+  size = 10,
+  title,
+  template,
+  database,
+  startDate,
+  endDate
+} = {}) {
+  return request('/api/report/bookmarks', {
+    params: { page, size, title, template, database, startDate, endDate },
+    timeout: 15000
+  })
+}
+
+/** 删除收藏（同时删除其模板快照）。 */
+export function deleteReportBookmark(bookmarkId) {
+  if (!bookmarkId) {
+    return Promise.reject(new ApiError('报表收藏不存在', { code: 'BOOKMARK_NOT_FOUND' }))
+  }
+  return request(`/api/report/bookmarks/${encodeURIComponent(bookmarkId)}`, {
+    method: 'DELETE',
+    timeout: 15000
+  })
+}
+
+/**
+ * 只修改参数值，直接按收藏的 SQL 计划重新生成报表（后端不调用模型）。
+ *
+ * @param {object} options
+ * @param {number} options.bookmarkId 收藏 id
+ * @param {Array<{name: string, value: string}>} options.params 用户修改后的参数
+ * @returns {Promise<object>} ChatResponse
+ */
+export function generateReportFromBookmark({ bookmarkId, params } = {}) {
+  if (!bookmarkId) {
+    return Promise.reject(new ApiError('报表收藏不存在', { code: 'BOOKMARK_NOT_FOUND' }))
+  }
+  return requestReportApi(
+    `${API_BASE}/api/report/bookmarks/${encodeURIComponent(bookmarkId)}/generate`,
+    {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ params: Array.isArray(params) ? params : [] })
+    },
+    { timeout: REPORT_TIMEOUT, timeoutMessage: '按收藏生成报表超时，请缩小统计范围后重试。' }
+  )
+}
+
+/** 下载收藏时保存的模板快照。 */
+export async function downloadReportBookmarkTemplate({ bookmarkId, templateName } = {}) {
+  if (!bookmarkId) {
+    throw new ApiError('报表收藏不存在', { code: 'BOOKMARK_NOT_FOUND' })
+  }
+  return downloadBlob({
+    url: `${API_BASE}/api/report/bookmarks/${encodeURIComponent(bookmarkId)}/template`,
+    fileName: templateName,
+    fallbackName: `bookmark-template-${bookmarkId}.xlsx`,
+    errorPrefix: '收藏模板下载失败'
+  })
+}

@@ -11,6 +11,8 @@ import org.rin.db.DatabaseRegistry;
 import org.rin.db.QueryExecutor;
 import org.rin.db.QueryResult;
 import org.rin.db.SchemaService;
+import org.rin.db.SqlParameter;
+import org.rin.db.SqlPlaceholders;
 import org.rin.exception.BadRequestException;
 import org.rin.exception.ChatCancelledException;
 import org.rin.exception.InputLimitException;
@@ -24,6 +26,7 @@ import org.rin.model.ModelRuntime;
 import org.rin.report.dto.ReportChatRequest;
 import org.rin.report.dto.ReportFileInfo;
 import org.rin.report.dto.ReportPlan;
+import org.rin.report.dto.ReportSqlInfo;
 import org.rin.report.dto.ReportTemplateInfo;
 import org.rin.report.entity.ReportFileEntity;
 import org.rin.report.entity.ReportTemplateEntity;
@@ -76,6 +79,12 @@ public class ReportService {
     private static final int MAX_REQUIREMENT_LENGTH = 2000;
     private static final Pattern CONVERSATION_ID_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
     private static final Pattern ALIAS_PATTERN = Pattern.compile("[A-Za-z0-9_]{1,32}");
+    /**
+     * 参数标识：字母开头，仅字母、数字、下划线；与模型提示词中的约束保持一致。
+     */
+    private static final Pattern PARAM_NAME_PATTERN = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,31}");
+    private static final int MAX_PARAMS_PER_SQL = 30;
+    private static final int MAX_PARAM_VALUE_LENGTH = 2000;
     private static final DateTimeFormatter FILE_TIMESTAMP =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final DateTimeFormatter TIMESTAMP_FORMAT =
@@ -370,14 +379,18 @@ public class ReportService {
                 : prompt;
         // 停止按钮可能在回填阶段才到达：不要再写出文件，避免留下无人认领的报表。
         throwIfCancelled(task);
+        // 连同文件一起保存本轮取数计划与数据源：收藏时无需再次调用模型，
+        // 也能保证收藏的是「这一份报表」而不是模板上最新一版计划。
+        String planJson = writePlan(plan);
         SavedFile saved = saveFile(userId, conversation, templateEntity.getId(),
-                templateName, extension(templateName), output);
+                databaseKey, currentModelName(), planJson, templateName,
+                extension(templateName), output);
 
         int rowCount = results.values().stream().mapToInt(QueryResult::getRowCount).sum();
         String summary = defaultValue(plan.getSummary(), "已根据模板生成报表");
         String answer = buildAnswer(saved.fileName(), definition.getName(), summary, rowCount);
         // 只有成功生成后才记录取数计划与输入消耗，失败不会挤占会话预算
-        templateStore.updatePlan(templateEntity, writePlan(plan));
+        templateStore.updatePlan(templateEntity, planJson);
         long totalChars = historyService.addInputChars(userId, conversation, promptChars);
         ChatResponse response = ChatResponse.builder()
                 .conversationId(conversation)
@@ -387,6 +400,7 @@ public class ReportService {
                 .database(databaseKey)
                 .databaseName(definition.getName())
                 .sql(exposeSql(sqls))
+                .sqlSpecs(toSqlSpecs(sqls))
                 .rowCount(rowCount)
                 .truncated(results.values().stream().anyMatch(QueryResult::isTruncated))
                 .elapsedMs(System.currentTimeMillis() - start)
@@ -443,8 +457,76 @@ public class ReportService {
             }
             spec.setAlias(alias);
             spec.setSql(sql);
+            validateSqlParams(spec);
         }
         return sqls;
+    }
+
+    /**
+     * 校验模型返回的参数定义与 SQL 占位符数量是否一致。
+     *
+     * <p>模型必须把用户提供的筛选值从 SQL 中剥离为 {@code ?}，并在 params 中按
+     * 占位符顺序给出 name/label/type/value。数量不一致时直接拒绝执行，避免
+     * PreparedStatement 绑定错位导致查询了错误的数据。</p>
+     */
+    private void validateSqlParams(ReportPlan.SqlSpec spec) {
+        List<ReportPlan.SqlParam> params = spec.getParams();
+        if (params == null) {
+            params = new ArrayList<>();
+            spec.setParams(params);
+        }
+        if (params.size() > MAX_PARAMS_PER_SQL) {
+            throw new BadRequestException("SQL 别名 " + spec.getAlias() + " 的参数数量超过上限（"
+                    + MAX_PARAMS_PER_SQL + "）");
+        }
+        int placeholders = SqlPlaceholders.count(spec.getSql());
+        if (placeholders != params.size()) {
+            throw new BadRequestException("SQL 别名 " + spec.getAlias() + " 的 ? 占位符数量（"
+                    + placeholders + "）与 params 数量（" + params.size()
+                    + "）不一致，请重新生成报表；用户筛选值必须放进 params，不能直接拼进 SQL");
+        }
+        for (int i = 0; i < params.size(); i++) {
+            ReportPlan.SqlParam param = params.get(i);
+            if (param == null) {
+                param = new ReportPlan.SqlParam();
+                params.set(i, param);
+            }
+            String name = normalize(param.getName());
+            if (name == null) {
+                name = "param" + (i + 1);
+            }
+            if (!PARAM_NAME_PATTERN.matcher(name).matches()) {
+                throw new BadRequestException("SQL 别名 " + spec.getAlias()
+                        + " 的参数标识不合法: " + name + "（需以字母开头，仅字母、数字、下划线）");
+            }
+            String label = normalize(param.getLabel());
+            String value = param.getValue() == null ? "" : param.getValue();
+            if (value.length() > MAX_PARAM_VALUE_LENGTH) {
+                throw new BadRequestException("SQL 别名 " + spec.getAlias() + " 的参数 "
+                        + defaultValue(label, name) + " 值过长（最大 " + MAX_PARAM_VALUE_LENGTH + " 字符）");
+            }
+            param.setName(name);
+            param.setLabel(defaultValue(label, name));
+            param.setType(normalizeParamType(param.getType()));
+            param.setValue(value);
+        }
+    }
+
+    /**
+     * 把模型可能输出的常见类型名归一到 STRING / NUMBER / DATE / BOOLEAN。
+     */
+    private String normalizeParamType(String rawType) {
+        String type = normalize(rawType);
+        if (type == null) {
+            return SqlParameter.TYPE_STRING;
+        }
+        return switch (type.toUpperCase(Locale.ROOT)) {
+            case "NUMBER", "NUMERIC", "INT", "INTEGER", "LONG", "BIGINT", "SHORT",
+                    "DECIMAL", "DOUBLE", "FLOAT", "REAL", "MONEY" -> SqlParameter.TYPE_NUMBER;
+            case "DATE", "DATETIME", "TIMESTAMP", "TIME" -> SqlParameter.TYPE_DATE;
+            case "BOOLEAN", "BOOL", "BIT" -> SqlParameter.TYPE_BOOLEAN;
+            default -> SqlParameter.TYPE_STRING;
+        };
     }
 
     private Map<String, QueryResult> executeSqls(Long userId, String databaseKey,
@@ -456,8 +538,14 @@ public class ReportService {
             long start = System.currentTimeMillis();
             QueryResult result;
             try {
-                // QueryExecutor 内部会再次用 SqlGuard 做只读校验，并登记语句级的取消动作
-                result = queryExecutor.execute(userId, databaseKey, spec.getSql());
+                // QueryExecutor 内部会再次用 SqlGuard 做只读校验，并登记语句级的取消动作。
+                // 有参数时使用 PreparedStatement，避免用户值被拼进 SQL。
+                if (spec.getParams() == null || spec.getParams().isEmpty()) {
+                    result = queryExecutor.execute(userId, databaseKey, spec.getSql());
+                } else {
+                    result = queryExecutor.executePrepared(userId, databaseKey, spec.getSql(),
+                            toSqlParameters(spec.getParams()));
+                }
             } catch (ChatCancelledException e) {
                 throw e;
             } catch (org.rin.db.UnsafeSqlException e) {
@@ -480,6 +568,66 @@ public class ReportService {
             results.put(spec.getAlias().toLowerCase(Locale.ROOT), result);
         }
         return results;
+    }
+
+    /**
+     * 收藏重新生成前按参数类型校验用户输入，给出比数据库类型错误更清晰的提示。
+     */
+    private void validateSavedParamValues(List<ReportPlan.SqlSpec> sqls) {
+        for (ReportPlan.SqlSpec spec : sqls) {
+            if (spec.getParams() == null) {
+                continue;
+            }
+            for (ReportPlan.SqlParam param : spec.getParams()) {
+                String value = param.getValue() == null ? "" : param.getValue().trim();
+                String type = param.getType();
+                String label = defaultValue(param.getLabel(), param.getName());
+                if (value.isEmpty()) {
+                    if (!SqlParameter.TYPE_STRING.equals(type)) {
+                        throw new BadRequestException("参数“" + label + "”不能为空");
+                    }
+                    continue;
+                }
+                try {
+                    switch (type) {
+                        case SqlParameter.TYPE_NUMBER ->
+                                new java.math.BigDecimal(value);
+                        case SqlParameter.TYPE_DATE -> {
+                            String normalized = value.replace('T', ' ');
+                            if (normalized.contains(":")) {
+                                java.sql.Timestamp.valueOf(normalized);
+                            } else {
+                                java.sql.Date.valueOf(normalized);
+                            }
+                        }
+                        case SqlParameter.TYPE_BOOLEAN -> {
+                            String normalized = value.toLowerCase(Locale.ROOT);
+                            if (!Set.of("true", "false", "1", "0", "yes", "no", "y", "n")
+                                    .contains(normalized)) {
+                                throw new IllegalArgumentException();
+                            }
+                        }
+                        default -> {
+                            // STRING 无需额外校验
+                        }
+                    }
+                } catch (IllegalArgumentException e) {
+                    throw new BadRequestException("参数“" + label + "”的值“" + value
+                            + "”不符合 " + type + " 类型");
+                }
+            }
+        }
+    }
+
+    /**
+     * 把报表参数转换为 QueryExecutor 的绑定参数。
+     */
+    private List<SqlParameter> toSqlParameters(List<ReportPlan.SqlParam> params) {
+        List<SqlParameter> parameters = new ArrayList<>(params.size());
+        for (ReportPlan.SqlParam param : params) {
+            parameters.add(SqlParameter.of(param.getValue(), param.getType()));
+        }
+        return parameters;
     }
 
     /**
@@ -859,6 +1007,7 @@ public class ReportService {
     }
 
     private SavedFile saveFile(Long userId, String conversationId, Long templateId,
+                               String databaseKey, String modelName, String planJson,
                                String originalName, String extension, byte[] output) {
         Path root = storageRoot();
         String storedName = UUID.randomUUID().toString().replace("-", "") + extension;
@@ -878,6 +1027,9 @@ public class ReportService {
         entity.setUserId(userId);
         entity.setConversationId(conversationId);
         entity.setTemplateId(templateId);
+        entity.setDatabaseKey(databaseKey);
+        entity.setModelName(modelName);
+        entity.setPlanJson(planJson);
         entity.setFileName(displayName);
         entity.setStoredName(storedName);
         entity.setContentType(contentType(extension));
@@ -966,6 +1118,26 @@ public class ReportService {
                 + summary + "\n\n请点击下方链接下载 Excel 文件。";
     }
 
+    /**
+     * 组装响应中的 SQL 明细：始终保留带占位符的 SQL 与参数定义，
+     * 便于前端展示/收藏后修改入参；真实表名是否展示仍由 expose-sql 控制。
+     */
+    private List<ReportSqlInfo> toSqlSpecs(List<ReportPlan.SqlSpec> sqls) {
+        List<ReportSqlInfo> specs = new ArrayList<>();
+        if (sqls == null) {
+            return specs;
+        }
+        boolean expose = !Boolean.FALSE.equals(properties.getSql().getExposeSql());
+        for (ReportPlan.SqlSpec spec : sqls) {
+            specs.add(ReportSqlInfo.builder()
+                    .alias(spec.getAlias())
+                    .sql(expose ? spec.getSql() : null)
+                    .params(spec.getParams() == null ? new ArrayList<>() : spec.getParams())
+                    .build());
+        }
+        return specs;
+    }
+
     private String exposeSql(List<ReportPlan.SqlSpec> sqls) {
         if (Boolean.FALSE.equals(properties.getSql().getExposeSql())) {
             return null;
@@ -1007,6 +1179,75 @@ public class ReportService {
             throw new NotFoundException("报表模板不存在或无权访问");
         }
         return entity;
+    }
+
+    /**
+     * 校验并规范化保存的报表计划（参数名、默认值等），供收藏时落库前调用。
+     */
+    public ReportPlan normalizePlanForSave(ReportPlan plan) {
+        if (plan == null || !plan.isFeasiblePlan()) {
+            throw new BadRequestException("当前报表没有可收藏的取数计划");
+        }
+        validateSqlSpecs(plan);
+        return plan;
+    }
+
+    /**
+     * 按照已保存的报表计划直接生成报表（报表收藏重新生成）。
+     *
+     * <p>不调用模型：只使用收藏时保存的 SQL（带 {@code ?} 占位符）、参数值、
+     * 单元格/表格映射与模板快照，重新校验 SQL、绑定参数执行并按原计划回填导出。</p>
+     */
+    public ChatResponse renderSavedPlan(Long userId, Long bookmarkId, String databaseKey,
+                                        String modelName, String templateName,
+                                        byte[] templateBytes, ReportPlan plan) {
+        long start = System.currentTimeMillis();
+        if (plan == null || !plan.isFeasiblePlan()) {
+            throw new BadRequestException("收藏的报表计划不可用，请删除后重新收藏");
+        }
+        DataSourceDefinition definition = databaseRegistry.requireOwned(userId, databaseKey);
+        List<ReportPlan.SqlSpec> sqls = validateSqlSpecs(plan);
+        validateSavedParamValues(sqls);
+        Map<String, QueryResult> results = executeSqls(userId, databaseKey, sqls, null);
+        ExcelTemplate template = templateParser.parse(templateBytes);
+        List<String> warnings = new ArrayList<>();
+        ReportFillPlan fillPlan = buildFillPlan(template, plan, results, warnings);
+        if ((fillPlan.getCells() == null || fillPlan.getCells().isEmpty())
+                && (fillPlan.getTables() == null || fillPlan.getTables().isEmpty())) {
+            throw new BadRequestException("收藏的报表计划没有任何可用的填充映射，请删除后重新收藏");
+        }
+        byte[] output = reportFiller.fill(templateBytes, fillPlan);
+        String planJson = writePlan(plan);
+        SavedFile saved = saveFile(userId, null, null, databaseKey,
+                defaultValue(modelName, "未知模型"), planJson,
+                templateName, extension(templateName), output);
+        int rowCount = results.values().stream().mapToInt(QueryResult::getRowCount).sum();
+        String summary = defaultValue(plan.getSummary(), "已按收藏的报表计划生成报表");
+        String answer = buildAnswer(saved.fileName(), definition.getName(), summary, rowCount);
+        log.info("报表收藏重新生成完成: userId={}, bookmarkId={}, database={}, rows={}",
+                userId, bookmarkId, databaseKey, rowCount);
+        return ChatResponse.builder()
+                .status(AgentStatus.SUCCESS)
+                .answer(answer)
+                .reason("")
+                .database(databaseKey)
+                .databaseName(definition.getName())
+                .sql(exposeSql(sqls))
+                .sqlSpecs(toSqlSpecs(sqls))
+                .rowCount(rowCount)
+                .truncated(results.values().stream().anyMatch(QueryResult::isTruncated))
+                .elapsedMs(System.currentTimeMillis() - start)
+                .warnings(warnings)
+                .timestamp(OffsetDateTime.now().format(TIMESTAMP_FORMAT))
+                .report(ReportFileInfo.builder()
+                        .fileId(saved.id())
+                        .fileName(saved.fileName())
+                        .downloadUrl("/api/report/files/" + saved.id())
+                        .fileSize((long) output.length)
+                        .rowCount(rowCount)
+                        .summary(summary)
+                        .build())
+                .build();
     }
 
     /**
@@ -1115,6 +1356,15 @@ public class ReportService {
 
     private int maxPromptChars() {
         return positive(properties.getReport().getMaxPromptChars(), 30_000);
+    }
+
+    /**
+     * 当前线程绑定的模型显示名称；兜底模型或未绑定模型时返回“默认模型”。
+     */
+    private String currentModelName() {
+        ModelRuntime runtime = ModelContext.currentOrNull();
+        String name = runtime == null ? null : normalize(runtime.getDisplayName());
+        return name == null ? "默认模型" : name;
     }
 
     private static String truncateText(String text, int maxChars) {

@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.rin.agent.AgentStatus;
 import org.rin.report.dto.ReportFileInfo;
+import org.rin.report.dto.ReportSqlInfo;
 import org.rin.report.dto.ReportTemplateInfo;
 
 import java.util.ArrayList;
@@ -44,9 +45,15 @@ public class ChatResponse {
     private String databaseName;
 
     /**
-     * 本次实际执行的 SQL。
+     * 本次实际执行的 SQL（多条 SQL 以别名分段拼接）。
      */
     private String sql;
+
+    /**
+     * 报表取数 SQL 的结构化明细：别名、带 {@code ?} 占位符的 SQL 与入参。
+     * 普通数据问答或未执行报表时为 null。
+     */
+    private List<ReportSqlInfo> sqlSpecs;
 
     /**
      * 结构化查询结果；结果超限或未执行时为 null。

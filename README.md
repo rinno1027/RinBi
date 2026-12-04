@@ -1,5 +1,14 @@
 # RinBi
 
+## v2.1.1 更新亮点
+
+| 能力 | 说明 |
+| --- | --- |
+| **报表参数化执行** | 后端使用 `PreparedStatement` 绑定执行，响应通过 `sqlSpecs` 展示每条 SQL 的参数，用户可直接修改 |
+| **报表收藏** | 生成报表后可点击「收藏」；收藏会保存模板快照、实际执行的数据源、导出模型、带占位符的完整取数计划与参数默认值，原会话被删除也不会影响收藏 |
+| **参数化重新生成** | 在独立「报表收藏」页面中修改参数后直接按已保存的 SQL 计划执行并导出，**不调用模型**；适合年份、月份、部门等常态化报表的重复导出 |
+| **收藏管理** | 收藏列表按用户隔离并分页展示，收藏名称固定为「模板名称_模型名称报表导出」，摘要单独成列，并展示模板、数据源、参数、收藏时间与最近生成时间，支持下载模板、重新生成与删除 |
+
 ## v2.1 更新亮点
 
 | 能力 | 说明 |
@@ -13,7 +22,7 @@ English module docs: [Frontend](RinBIFrontend/README.en.md) | [Backend](RinBIBac
 
 RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent：
 - **数据问答**：用户用自然语言提问，后端自动读取数据库 Schema、生成只读 SQL、经过安全校验后执行，并返回 Markdown 分析结果与结构化数据表格。实测本地部署7B参数的deepseek-r1已经可以实现基本的分析功能，数据越复杂对模型的要求就越高。
-- **智能报表**：**独创智能报表引擎**，上传 Excel 模板后即可用自然语言生成并多轮调整报表文件，告别繁琐的报表功能开发与数据库适配。该功能对模型的起点能力要求较高，建议选择常规大模型。
+- **智能报表**：**独创智能报表引擎**，上传 Excel 模板后即可用自然语言生成并多轮调整报表文件，告别繁琐的报表功能开发与数据库适配。该功能对模型的起点能力要求较高，建议选择常规大模型。用户可选择收藏报表结果，后续就可以在**报表收藏**界面输入参数点击生成，后端自动获取填充计划生成报表，无需再调用模型，**真正实现将AI能力转换为实际生产力**。
 
 安全定位：这是一个**只读分析助手**，不是通用 SQL 执行器。所有查询都必须经过 `SqlGuard`，非 `SELECT` / `WITH ... SELECT` 语句会被拒绝。
 
@@ -29,11 +38,12 @@ RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent
 - **模型配置集中管理（v2.1）**：服务地址、模型名、API Key、temperature / topP / maxTokens 与上下文上限 `context_window_chars` 统一保存在 `llm_model`，管理员在「管理控制台 → 模型配置」维护；用户在侧栏切换模型，未选择时跟随全局默认，模型停用或删除后自动回退。
 - **上下文管理与续接（v2.1）**：按当前模型的上下文窗口计算会话预算；达到 `agent.context.warn-ratio`（默认 75%）时提示新建会话，后端压缩摘要、复制报表模板、复用数据源与统计规则；前端显示全屏加载并自动补发原问题，切换模型后立即刷新字符数上限。
 - **智能报表**：上传 `.xlsx` / `.xls` 模板后，用自然语言生成或调整报表；Apache POI 解析模板，模型返回“SQL 别名 → 单元格/表格区域”计划，后端校验后执行只读 SQL 并回填，每轮输出新的 Excel 文件。
+- **报表参数化与收藏（v2.1.1）**：模型把用户提供的年份、月份、部门等筛选值抽取为 `?` 占位符，后端用 `PreparedStatement` 绑定执行；生成结果可收藏，之后在右上角「报表收藏」独立页面中查看名称/摘要、修改参数，并按保存的 SQL 计划与模板快照直接重新导出，不经过模型。
 - **结构化结果与图表**：响应包含 `answer`（Markdown）、`table`（列/行）与最多 4 个受约束 `charts`；前端渲染表格、分页、SQL 追溯与响应式 ECharts 图表。
 - **业务化输出**：查询结果的列名优先使用数据库表/字段注释；模型答案、思考过程、图表标题中的真实表名/字段名会被替换为业务名称，SSE 分片同样在服务端完成替换。
 - **统计规则（业务口径）**：按数据源维护可复用的计算公式与业务约束，拥有该数据源权限的登录用户都能查看，并在提问时勾选需要遵循的规则；规则以 JSON 注入查询规划提示词，约束过滤、连接、时间窗口、去重与聚合口径。规则代码全局唯一，仅管理员可新增、修改、删除，单次最多注入 50 条。
 - **双功能独立**：数据问答与智能报表使用各自的会话 ID、历史列表与消息，互不干扰；`chat_conversation.feature_type` 区分 `DATA_QA` / `REPORT`，历史列表可分别拉取并恢复对应会话。
-- **前端体验**：Vue 3 + Vite + Element Plus + ECharts，支持登录/注册、历史恢复/删除、模型切换、数据源与规则选择、模板上传/下载、Markdown、表格、图表、PDF 导出与响应式布局；管理控制台按用户 / 数据源 / 模型配置 / 统计规则四个标签组织。
+- **前端体验**：Vue 3 + Vite + Element Plus + ECharts，支持登录/注册、历史恢复/删除、模型切换、数据源与规则选择、模板上传/下载、报表收藏独立页面、Markdown、表格、图表、PDF 导出与响应式布局；管理控制台按用户 / 数据源 / 模型配置 / 统计规则四个标签组织。
 
 ### 可靠
 
@@ -79,7 +89,7 @@ RinBIBackend/
 │  ├─ db/                    # 全局数据源注册、用户授权、Schema、SQL 校验、查询执行
 │  ├─ history/               # 历史会话与消息持久化、上下文续接（摘要 + 新建会话）
 │  ├─ model/                 # 模型配置：llm_model 表、运行时快照、按用户解析与管理员接口
-│  ├─ report/                # 智能报表：模板存储与解析、计划校验、POI 回填、文件记录与下载
+│  ├─ report/                # 智能报表：模板存储与解析、计划校验、POI 回填、文件记录与下载、报表收藏与模板快照
 │  ├─ rule/                  # 统计规则 CRUD、数据源权限校验、对话规则提示词注入
 │  ├─ security/              # 数据源密码 AES-GCM 加解密
 │  ├─ exception/             # 业务异常
@@ -138,10 +148,11 @@ ReportController ─► ReportService
    ├─ HistoryService ───────► 最近若干轮需求/结果摘要（报表会话）
    ├─ LlmService.planReport ► report-system.txt + 上一轮 plan_json → 调整后的 ReportPlan JSON
    ├─ ReportService 二次校验 ► 单轮/累计输入上限、工作表、1-based 坐标、列名、SQL alias、合并区域可写性
-   ├─ QueryExecutor ────────► SqlGuard 只读校验 + 超时/行数/字符上限
+   ├─ QueryExecutor ────────► SqlGuard 只读校验 + PreparedStatement 参数绑定 + 超时/行数/字符上限
    ├─ ExcelReportFiller ────► POI 回填、数据行扩展、样式与横向合并复制
-   ├─ report_file + 本地目录 ► 文件元信息落库（含 template_id），文件写入 agent.report.storage-dir
-   └─ HistoryService ───────► feature_type=REPORT，response JSON 含 report / template 信息，可恢复并继续调整
+   ├─ report_file + 本地目录 ► 文件元信息落库（含 template_id、database_key、导出模型 model_name、本轮 plan_json）
+   ├─ ReportBookmarkService ► 收藏生成结果：模板快照 + 数据源 + 参数化计划；重新生成不调用模型
+   └─ HistoryService ───────► feature_type=REPORT，response JSON 含 report / template / sqlSpecs，可恢复并继续调整
 ```
 
 
@@ -331,7 +342,7 @@ agent:
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `agent.report.storage-dir` | `data/reports` | 报表与模板的保存根目录，相对路径基于应用启动目录；模板保存其下的 `templates/` 子目录，可用 `RINBI_REPORT_DIR` 覆盖 |
+| `agent.report.storage-dir` | `data/reports` | 报表、模板与收藏模板快照的保存根目录，相对路径基于应用启动目录；模板保存在 `templates/`，收藏快照保存在 `bookmarks/`，可用 `RINBI_REPORT_DIR` 覆盖 |
 | `agent.report.max-upload-bytes` | `10485760` | 模板上传上限（10MB），需与 `spring.servlet.multipart.max-file-size` 保持一致 |
 | `agent.report.max-template-rows` | `200` | 构造提示词时最多解析的模板行数 |
 | `agent.report.max-template-columns` | `60` | 构造提示词时最多解析的模板列数，同时限制映射坐标 |
@@ -345,7 +356,9 @@ agent:
 - Spring Multipart 默认限制需同步调整：`spring.servlet.multipart.max-file-size: 10MB`、`max-request-size: 12MB`；超过限制由 `GlobalExceptionHandler` 返回可读的 400 错误。
 - `ReportService` 不信任模型输出：SQL 逐条经过 `SqlGuard` 与 `QueryExecutor` 的只读校验；工作表必须存在、行列坐标必须在 1-based 有效范围内、列名必须能在结果集中找到；表格 `headerRow` 必须小于数据起始行 `startRow`，写入合并区域非左上角会被拒绝并提示正确地址。
 - 上传接口缺少 `file` 或必填参数、文件超过限制、扩展名不合法时统一返回 `400`，前端直接展示后端错误信息；同一 `conversationId` 重复导入模板同样返回 `400`。
-- 模板与报表文件都按 `user_id` 校验归属，下载时校验解析后的路径必须位于存储根目录内；模板记录写入 `report_template`（一个会话唯一），生成文件写入 `report_file`（`template_id` 记录来源模板）。
+- 模板与报表文件都按 `user_id` 校验归属，下载时校验解析后的路径必须位于存储根目录内；模板记录写入 `report_template`（一个会话唯一），生成文件写入 `report_file`（`template_id` 记录来源模板，`database_key` 与 `plan_json` 记录本轮实际执行的数据源与计划）。
+- 用户筛选值必须由模型抽取到 `sqls[].params` 并用 `?` 占位符替换；后端在执行前核对占位符数量与参数数量，完全一致才用 `PreparedStatement` 绑定执行，数量不一致直接拒绝，避免绑定错位查询错误数据。
+- 收藏会复制一份模板快照到 `bookmarks/`，并保存数据源、计划与参数；删除原报表会话或模板不会影响收藏，但收藏仍按 `user_id` 隔离，重新生成时会再次校验用户对数据源的授权。
 - 单轮提示词超过 `max-prompt-chars` 或会话累计输入超过模型对应的上下文上限时返回 `400 / INPUT_LIMIT`，前端会引导创建新会话（自动复用模板并带入摘要）。
 
 ### 上下文与续接（新会话 + 摘要）
@@ -444,9 +457,10 @@ agent:
 | `stat_rule` | 按数据源维护的统计规则（公式、业务规则、版本与创建人） |
 | `stat_rule_input_field` | 规则依赖的表/字段及说明，随规则级联删除 |
 | `report_template` | 智能报表导入模板：文件名、服务器存储名、结构摘要、最近一次取数计划与归属；一个会话仅一条 |
-| `report_file` | 智能报表生成文件的元信息与归属（含来源 `template_id`）；文件本体保存在 `agent.report.storage-dir` |
+| `report_file` | 智能报表生成文件的元信息与归属（含来源 `template_id`、实际数据源 `database_key`、导出模型 `model_name` 与本轮 `plan_json`）；文件本体保存在 `agent.report.storage-dir` |
+| `report_bookmark` | 报表收藏：收藏名称（模板名称_模型名称报表导出）、导出模型 `model_name`、摘要、模板快照、实际数据源、带占位符的 `plan_json`、来源文件/会话、运行次数与最近生成时间 |
 
-> 升级提示：`db/rinbidb-schema.sql` 会在启动时幂等建表，并对旧库执行幂等 `ALTER TABLE` 补列（如 `chat_conversation.feature_type` / `input_chars` / `context_summary`、`llm_model` 的连接池字段与 `context_window_chars`）。如果数据库账号没有 `ALTER` 权限，可手工执行对应的 `ALTER TABLE ... ADD COLUMN` 后再启动；已有配置不会丢失。早期缺少 `llm_model.top_p` 的库可手工执行 `ALTER TABLE llm_model ADD COLUMN top_p DOUBLE NULL AFTER temperature;`。
+> 升级提示：`db/rinbidb-schema.sql` 会在启动时幂等建表，并对旧库执行幂等 `ALTER TABLE` 补列（如 `chat_conversation.feature_type` / `input_chars` / `context_summary`、`report_file.database_key` / `model_name` / `plan_json`、`report_bookmark.model_name`、`llm_model` 的连接池字段与 `context_window_chars`），并自动创建 `report_bookmark`。如果数据库账号没有 `ALTER` 权限，可手工执行对应的 `ALTER TABLE ... ADD COLUMN` 后再启动；已有配置不会丢失。早期缺少 `llm_model.top_p` 的库可手工执行 `ALTER TABLE llm_model ADD COLUMN top_p DOUBLE NULL AFTER temperature;`。
 
 `data_source` 关键字段：
 
@@ -511,10 +525,13 @@ agent:
 3. 描述报表需求后调用 `POST /api/report/chat`，同时携带当前选中的数据源、勾选的统计规则与 `conversationId`（`templateId` 可省略，默认取会话绑定的模板）。
 4. 后端解析已保存的模板：工作表、已用区域、表头文本、合并单元格、`{{占位符}}`、公式原文以及前 `max-template-rows` / `max-template-columns` 范围内的单元格文本，都会进入报表提示词；公式单元格会同时带上计算结果与 `（公式 =...）` 标注，便于模型识别“这一格是算出来的”。
 5. 提示词还会带上最近 `history-exchanges` 轮的需求/结果摘要，以及 `report_template.plan_json` 中上一轮生效的完整填充计划，模型据此理解“在已有报表上继续修改”，并输出调整后的完整计划。
-6. 模型返回严格 JSON 的 `ReportPlan`：`sqls`（唯一 alias + 只读 SQL）、`cells`（单个单元格）、`tables`（明细区域）、`summary` 与 `feasible`。
-7. 后端重新校验并执行 SQL，按 alias 建立结果集，再转换为 POI 填充计划：单点取第一行，只替换单元格里的 `{{占位符}}` 本身、保留同一格中的固定文字；表格按 `columns` 顺序写值，模板数据行的样式、行高与横向合并会复制到每一行，并在 `startRow` 处插入空行。
-8. 每轮都会生成新的 Excel 文件，写入 `agent.report.storage-dir`，元信息写入 `report_file`（含来源 `template_id`）；响应中的 `report` 携带 `fileId`、`fileName`、`downloadUrl` 等，`template` 携带模板信息，`promptChars` / `inputChars` / `inputLimit` 用于展示输入预算。
-9. 生成成功后，本轮取数计划回写 `plan_json`，并把 `promptChars` 累加进 `chat_conversation.input_chars`；任一轮失败不会占用预算。
+6. 模型返回严格 JSON 的 `ReportPlan`：`sqls`（唯一 alias + 只读 SQL + `params`）、`cells`（单个单元格）、`tables`（明细区域）、`summary` 与 `feasible`。用户提供的年份、月份、部门等筛选值必须写成 `?` 占位符，并在同一条 SQL 的 `params` 中按顺序给出 `name` / `label` / `type` / `value`。
+7. 后端重新校验 SQL 与参数数量（`?` 数量必须等于 `params` 数量），按 alias 建立结果集，再转换为 POI 填充计划：单点取第一行，只替换单元格里的 `{{占位符}}` 本身、保留同一格中的固定文字；表格按 `columns` 顺序写值，模板数据行的样式、行高与横向合并会复制到每一行，并在 `startRow` 处插入空行。
+8. 有参数时通过 `PreparedStatement` 按顺序绑定执行（NUMBER / DATE / BOOLEAN 会做类型转换，STRING 直接绑定），SQL 中不出现用户值。
+9. 每轮都会生成新的 Excel 文件，写入 `agent.report.storage-dir`，元信息写入 `report_file`（含来源 `template_id`、实际数据源 `database_key`、导出模型 `model_name` 与本轮 `plan_json`）；响应中的 `report` 携带 `fileId`、`fileName`、`downloadUrl` 等，`template` 携带模板信息，`sqlSpecs` 携带每条 SQL 的 alias、占位符 SQL 与参数，`promptChars` / `inputChars` / `inputLimit` 用于展示输入预算。
+10. 生成成功后，本轮取数计划回写模板的 `plan_json`，并把 `promptChars` 累加进 `chat_conversation.input_chars`；任一轮失败不会占用预算。
+11. 在报表结果卡片点击「收藏」：后端从 `report_file` 读取本轮计划、数据源与导出模型，把模板复制到 `bookmarks/` 快照目录，并写入 `report_bookmark`。
+12. 右上角「报表收藏」进入独立页面，可按页查看收藏；修改参数后点击「生成并下载」，后端只执行收藏的 SQL（`PreparedStatement` 绑定新参数）、按保存的模板与填充计划导出新文件，**不调用模型**。收藏可随时删除，删除时同步清理模板快照。
 
 ### 输入上限与多轮调整
 
@@ -566,6 +583,15 @@ agent:
     "fileSize": 15360,
     "sheetSummary": "销售汇总(12行×8列)"
   },
+  "sqlSpecs": [
+    {
+      "alias": "main",
+      "sql": "SELECT customer_name AS 客户名称, SUM(amount) AS 销售金额 FROM orders WHERE YEAR(created_at) = ? GROUP BY customer_name",
+      "params": [
+        { "name": "year", "label": "年份", "type": "NUMBER", "value": "2026" }
+      ]
+    }
+  ],
   "report": {
     "fileId": 128,
     "fileName": "月度销售报表_报表_20261124163000.xlsx",
@@ -583,6 +609,7 @@ agent:
 }
 ```
 
+- `sqlSpecs[].sql` 仅在 `agent.sql.expose-sql=true` 时返回；`params` 始终返回，前端据此展示并支持收藏后修改入参。
 - 该响应会作为一条助手消息写入 `chat_message.response_json`，因此刷新页面或恢复报表会话后，报表与模板下载卡片仍然可见。
 - 未生成任何可用映射、SQL 未返回数据导致空表、结果超过 `max-fill-rows` / 结果字符上限时，会通过 `warnings` 提示；无法生成时直接返回 `400` 与可读原因。
 - `report` 与 `template` 文件仅所属用户可下载；非所属用户、记录不存在或物理文件缺失统一返回 `404`，避免泄露文件是否存在。
@@ -636,8 +663,14 @@ agent:
 | `POST` | `/chat` | JSON：`conversationId`（必填）、`templateId`（可选）、`question`、`database`、`ruleIds`；按本轮需求生成或调整报表，返回 `ChatResponse`（含 `report`、`template`、`promptChars`、`inputChars` 等）；累计输入超限返回 `400 / INPUT_LIMIT` |
 | `POST` | `/generate` | 兼容旧前端的一次性接口：等价于先 `POST /templates` 再 `POST /chat`，模板同样会保存并创建报表会话 |
 | `GET` | `/files/{fileId}` | 下载报表文件；仅文件所属用户可访问，非本人或文件缺失返回 `404` |
+| `POST` | `/bookmarks` | 收藏报表：JSON `{"fileId":128}`；后端按「模板名称_模型名称报表导出」生成收藏名称，并保存导出模型、摘要、模板快照、实际数据源与本轮计划，返回收藏详情（含 `params`） |
+| `GET` | `/bookmarks?page=1&size=10&title=&template=&database=&startDate=&endDate=` | 当前用户的收藏分页列表，返回 `{ items, total, page, size }`；支持收藏名称、模板名称、数据源 key 与收藏日期范围过滤，日期格式 `yyyy-MM-dd`（结束日期包含当天），`size` 最大 100 |
+| `GET` | `/bookmarks/{bookmarkId}` | 收藏详情（模板、数据源、参数、计划等） |
+| `DELETE` | `/bookmarks/{bookmarkId}` | 删除收藏及模板快照，返回 `204` |
+| `POST` | `/bookmarks/{bookmarkId}/generate` | 修改参数后直接生成报表：JSON `{"params":[{"name":"year","value":"2027"}]}`；不调用模型，复用收藏的 SQL/模板/数据源，返回 `ChatResponse` 与新 `report` |
+| `GET` | `/bookmarks/{bookmarkId}/template` | 下载收藏时保存的模板快照；仅收藏所属用户可访问 |
 
-模板与报表下载接口同样需要 token，因此前端不会直接使用 `<a href>`，而是携带认证头获取 Blob 后再触发浏览器保存；`Content-Disposition` 使用 UTF-8 文件名。
+模板与报表下载接口同样需要 token，因此前端不会直接使用 `<a href>`，而是携带认证头获取 Blob 后再触发浏览器保存；`Content-Disposition` 使用 UTF-8 文件名。收藏接口同样按 `user_id` 隔离，重新生成时会再次校验数据源授权与 `?` 占位符数量。
 
 
 **模型**（`/api/models`）

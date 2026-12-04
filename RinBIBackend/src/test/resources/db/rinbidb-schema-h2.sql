@@ -141,6 +141,9 @@ CREATE TABLE IF NOT EXISTS report_file (
     user_id         BIGINT       NOT NULL,
     conversation_id VARCHAR(64)           DEFAULT NULL,
     template_id     BIGINT                DEFAULT NULL,
+    database_key    VARCHAR(64)           DEFAULT NULL,
+    model_name      VARCHAR(128)          DEFAULT NULL,
+    plan_json       CLOB                  DEFAULT NULL,
     file_name       VARCHAR(255) NOT NULL,
     stored_name     VARCHAR(255) NOT NULL,
     content_type    VARCHAR(128) NOT NULL DEFAULT 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -174,6 +177,29 @@ CREATE TABLE IF NOT EXISTS report_template (
 );
 
 CREATE INDEX IF NOT EXISTS idx_report_template_user ON report_template (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS report_bookmark (
+    id                    BIGINT        NOT NULL AUTO_INCREMENT,
+    user_id               BIGINT        NOT NULL,
+    title                 VARCHAR(255)  NOT NULL,
+    template_name         VARCHAR(255)  NOT NULL,
+    template_stored_name  VARCHAR(255)  NOT NULL,
+    template_content_type VARCHAR(128)  NOT NULL DEFAULT 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    database_key          VARCHAR(64)   NOT NULL,
+    model_name            VARCHAR(128)  NOT NULL DEFAULT '未知模型',
+    summary               VARCHAR(1024)          DEFAULT NULL,
+    plan_json             CLOB                   DEFAULT NULL,
+    source_file_id        BIGINT                 DEFAULT NULL,
+    source_conversation_id VARCHAR(64)          DEFAULT NULL,
+    run_count             INT           NOT NULL DEFAULT 0,
+    last_generated_at     TIMESTAMP              DEFAULT NULL,
+    created_at            TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT fk_report_bookmark_user FOREIGN KEY (user_id)
+        REFERENCES sys_user (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_report_bookmark_user ON report_bookmark (user_id, created_at);
 
 -- 大模型配置：地址、模型名与 API Key 保存在元数据库，不再写入 application*.yml。
 CREATE TABLE IF NOT EXISTS llm_model (
