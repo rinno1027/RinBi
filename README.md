@@ -734,6 +734,7 @@ agent:
 <img width="1920" height="1024" alt="ScreenShot_2026-12-02_041046_537" src="https://github.com/user-attachments/assets/ff0b8e96-40a5-4e73-855d-61bb380bf899" />
 <img width="1915" height="1025" alt="ScreenShot_2026-12-02_032350_168" src="https://github.com/user-attachments/assets/f9f73d79-c122-4c2c-a137-55e49c75bc6c" />
 <img width="1919" height="1030" alt="ScreenShot_2026-12-02_032419_703" src="https://github.com/user-attachments/assets/5a877938-334f-4137-908b-39b9003d39ef" />
+
 ### 报表收藏
 <img width="1909" height="880" alt="ScreenShot_2026-12-04_235819_785" src="https://github.com/user-attachments/assets/14d6cef3-9f25-405a-a8e1-bdd461e15a50" />
 <img width="1919" height="880" alt="ScreenShot_2026-12-04_235714_927" src="https://github.com/user-attachments/assets/9525ed77-1c36-4941-8ba6-b2e63ba96be5" />
