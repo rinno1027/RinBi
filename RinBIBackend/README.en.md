@@ -12,7 +12,7 @@ v2.1.1 focuses on **efficiency, reliability, and security**, adding standardized
 - **Reliability**: conversation/template/report persistence, model and summary fallbacks, connection-pool versioning, retries, resource limits, and report validation.
 - **Security**: read-only SQL validation in two layers, PBKDF2 + AES-GCM, per-user data-source authorization, admin-only endpoints, and no execution of model-generated HTML/JS.
 
-RinBI is a **read-only analytics assistant**, not a general SQL execution service. Every generated statement must pass `SqlGuard`; DML, DDL, multiple statements, dangerous functions, and file-export constructs are rejected.
+RinBI is a **read-only analytics assistant**, not a general SQL execution service. Every generated statement must pass `SqlGuard`; DML, DDL, multiple statements, dangerous functions, and file-export constructs are rejected.The app manages table and data query permissions through linked database accounts. **It's recommended to first set up and assign read-only accounts in the database.**
 
 The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/README.en.md).
 
