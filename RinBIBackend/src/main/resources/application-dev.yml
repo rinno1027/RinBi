@@ -13,14 +13,15 @@ spring:
     serialization:
       write-dates-as-timestamps: false
   # ============================================================
-  # 元数据库：用户、全局数据源、授权关系、历史对话全部保存在本地 MySQL 8.0 的 rinbidb 库
-  # createDatabaseIfNotExist=true 会在首次启动时自动创建数据库
+  # 元数据库：用户、全局数据源、授权关系、历史对话、报表收藏与定时任务
+  # 全部保存在本地 PostgreSQL 的 rinbidb 库（v2.2 起由 MySQL 切换为 PostgreSQL）
+  # 首次启动前请先创建数据库：CREATE DATABASE rinbidb;
   # 生产环境请通过环境变量覆盖账号密码，不要提交真实密码
   # ============================================================
   datasource:
-    driver-class-name: com.mysql.cj.jdbc.Driver
-    url: ${RINBI_DB_URL:jdbc:mysql://localhost:3306/rinbidb?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai}
-    username: ${RINBI_DB_USERNAME:root}
+    driver-class-name: org.postgresql.Driver
+    url: ${RINBI_DB_URL:jdbc:postgresql://localhost:5432/rinbidb}
+    username: ${RINBI_DB_USERNAME:postgres}
     password: ${RINBI_DB_PASSWORD:root123}
     hikari:
       pool-name: rinbi-metadata
@@ -35,12 +36,42 @@ spring:
       max-file-size: 10MB
       max-request-size: 12MB
   # 启动时执行幂等建表脚本；表结构见 src/main/resources/db/rinbidb-schema.sql
+  # Quartz 的 JDBC 表同样由这里的幂等脚本创建，避免每次启动重复建表失败
   sql:
     init:
       mode: always
-      schema-locations: classpath:db/rinbidb-schema.sql
+      schema-locations:
+        - classpath:db/rinbidb-schema.sql
+        - classpath:db/quartz-schema.sql
       encoding: UTF-8
       continue-on-error: false
+  # Quartz 定时任务：使用 JDBC JobStore，任务与触发器保存在 PostgreSQL
+  quartz:
+    job-store-type: jdbc
+    jdbc:
+      # 表结构由上面的 db/quartz-schema.sql 幂等创建
+      initialize-schema: never
+    auto-startup: true
+    wait-for-jobs-to-complete-on-shutdown: false
+    properties:
+      org:
+        quartz:
+          scheduler:
+            instanceName: rinbi-scheduler
+            instanceId: AUTO
+          jobStore:
+            # jobStore.class 由 Spring 的 SchedulerFactoryBean 根据 DataSource 自动设置为
+            # LocalDataSourceJobStore，不能在这里显式覆盖为 JobStoreTX，否则找不到
+            # Spring 注册的数据源（报错 DataSource name not set）
+            driverDelegateClass: org.quartz.impl.jdbcjobstore.PostgreSQLDelegate
+            tablePrefix: QRTZ_
+            useProperties: false
+            misfireThreshold: 60000
+          threadPool:
+            # Quartz 线程池只负责触发调度；实际报表导出在 agent.schedule.executor 中执行
+            class: org.quartz.simpl.SimpleThreadPool
+            threadCount: 4
+            threadPriority: 5
   # 开发期热部署：target/classes 变化后自动重启；静态资源变更通过 LiveReload 刷新浏览器
   devtools:
     restart:
@@ -181,3 +212,24 @@ agent:
     history-exchanges: 4
     # 生成文件保留天数；<=0 表示不自动清理
     retention-days: 7
+
+  # ============================================================
+  # 报表定时任务：用户可在报表生成结果旁创建 Quartz 定时导出任务。
+  # 任务复用收藏同款的模板快照与取数计划，执行时不调用模型。
+  # ============================================================
+  schedule:
+    # 每个用户可创建的定时任务数量上限
+    max-per-user: ${RINBI_SCHEDULE_MAX_PER_USER:20}
+    # 最小执行间隔（分钟）：用于屏蔽每秒、每分钟等高频任务
+    min-interval-minutes: ${RINBI_SCHEDULE_MIN_INTERVAL_MINUTES:5}
+    # 默认时区
+    zone: ${RINBI_SCHEDULE_ZONE:Asia/Shanghai}
+    # 报表导出专用线程池：Quartz 只负责触发，耗时的取数与 Excel 回填在这里执行。
+    # 队列满时新触发会被拒绝并记录错误日志，避免阻塞 Quartz 调度线程。
+    executor:
+      core-pool-size: ${RINBI_SCHEDULE_CORE_POOL_SIZE:8}
+      max-pool-size: ${RINBI_SCHEDULE_MAX_POOL_SIZE:16}
+      queue-capacity: ${RINBI_SCHEDULE_QUEUE_CAPACITY:100}
+      keep-alive-seconds: ${RINBI_SCHEDULE_KEEP_ALIVE_SECONDS:60}
+      thread-name-prefix: report-schedule-
+      await-termination-seconds: ${RINBI_SCHEDULE_AWAIT_TERMINATION_SECONDS:60}

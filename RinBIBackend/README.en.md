@@ -1,12 +1,12 @@
 # RinBI Backend
 
-**v2.1.1** · Parameterized reports, report bookmarks, configurable models, and a read-only natural-language analytics service
+**v2.2** · PostgreSQL metadata, Quartz scheduled report exports, parameterized reports, and a read-only natural-language analytics service
 
 **English** | [Project README (Chinese)](../README.md)
 
 RinBI Backend is the Spring Boot service behind the RinBI natural-language data assistant. It accepts a user question, inspects authorized database schemas, asks an OpenAI-compatible model to produce a query plan, validates the generated SQL as read-only, executes it with strict resource limits, and returns a Markdown answer plus a structured table and optional chart specifications.
 
-v2.1.1 focuses on **efficiency, reliability, and security**, adding standardized report re-runs:
+v2.2 focuses on **operational reliability, scheduled automation, and security**, adding PostgreSQL metadata and Quartz report scheduling:
 
 - **Efficiency**: per-model configuration and context windows; a 75% warning with one-click rollover, compressed summary, and automatic resubmission so long conversations continue without retyping.
 - **Reliability**: conversation/template/report persistence, model and summary fallbacks, connection-pool versioning, retries, resource limits, and report validation.
@@ -15,6 +15,19 @@ v2.1.1 focuses on **efficiency, reliability, and security**, adding standardized
 RinBI is a **read-only analytics assistant**, not a general SQL execution service. Every generated statement must pass `SqlGuard`; DML, DDL, multiple statements, dangerous functions, and file-export constructs are rejected.The app manages table and data query permissions through linked database accounts. **It's recommended to first set up and assign read-only accounts in the database.**
 
 The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/README.en.md).
+
+## v2.2 highlights
+
+| Capability | Details |
+| --- | --- |
+| **PostgreSQL metadata** | The metadata database moves from MySQL to PostgreSQL (default `localhost:5432/rinbidb`, `postgres/root123`). The DDL is idempotent PostgreSQL. Historical data is not migrated automatically; administrators re-enter data sources and models in the console. |
+| **Quartz scheduling** | Spring Boot Quartz uses a JDBC JobStore; jobs and triggers live in PostgreSQL `QRTZ_*` tables. `ScheduleBootstrap` re-registers database tasks on startup after a database restore or Quartz-table cleanup. Quartz `SimpleThreadPool` only triggers jobs; report exports run asynchronously on the dedicated `reportScheduleExecutor`. |
+| **Query-parameter switch** | `POST /api/report/chat` accepts `paramsEnabled`. When `false`, the prompt overrides the parameterization rules: no `?` placeholders and `params: []`. Such reports can be scheduled; when parameters exist, the create-schedule entry is not offered. |
+| **Scheduled report export** | A report result can create a Quartz task (`report_schedule`). The task copies the template snapshot and saved plan, validates the Cron expression and minimum interval (5 minutes by default), enforces a per-user quota (20 by default), and executes without calling the model. |
+| **Task management** | Paginated list, execution history (`report_schedule_record`), run-now, Cron update, pause/resume, and delete. Administrators can list and operate every user's tasks. |
+| **Sequence-based conversation IDs** | Data Q&A and reports share the PostgreSQL sequence `conversation_id_seq`; IDs use `conv-<yyyyMMdd>-<n>` / `rep-<yyyyMMdd>-<n>`. `POST /api/conversations/next-id` allocates an ID before the first request, and the application no longer uses UUID or frontend-generated conversation IDs. |
+| **Editable unique names** | Bookmark and schedule names can be edited at creation. Names are unique per user; duplicates return `该收藏已存在` / `该任务已存在`. |
+| **Profile and password management** | Clicking the header user chip opens the profile dialog. Users can change their own password; the current token stays valid while other sessions are revoked. Administrators can reset any other user's password in User Management; the target user must sign in again. |
 
 ## v2.1.1 highlights
 
@@ -36,6 +49,7 @@ The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/READ
 
 ## Table of contents
 
+- [v2.2 highlights](#v22-highlights)
 - [v2.1.1 highlights](#v211-highlights)
 - [v2.1 highlights](#v21-highlights)
 - [Features](#features)
@@ -144,7 +158,21 @@ ReportController -> ReportService
   +- HistoryService -> feature_type=REPORT; response JSON contains report / template / sqlSpecs; restorable and adjustable
 ```
 
-User accounts, data sources, grants, rules, model configurations, reports, bookmarks, and chat history are stored in the local MySQL `rinbidb` database and accessed through MyBatis-Plus. Query targets are separate business databases with dynamically created pools.
+Scheduled tasks reuse the same snapshot/plan approach and are driven by Quartz:
+
+```text
+POST /api/report/schedules -> ReportScheduleService
+    +- validate Cron + minimum interval + per-user quota
+    +- copy template to <storage-dir>/schedules and insert report_schedule
+    +- register Quartz Job/Trigger in PostgreSQL QRTZ_* tables
+Quartz fires -> ReportScheduleJob -> reportScheduleExecutor (dedicated pool)
+    +- ReportScheduleRunner
+       +- ReportService.renderSavedPlan (saved template + plan, no model call)
+       +- insert report_file + report_schedule_record
+       +- update run_count / last_run_at / last_status / last_error
+```
+
+User accounts, data sources, grants, rules, model configurations, reports, bookmarks, scheduled tasks, chat history, and Quartz triggers are stored in the local PostgreSQL `rinbidb` database and accessed through MyBatis-Plus / Quartz. Query targets are separate business databases with dynamically created pools and still support H2, MySQL, and PostgreSQL.
 
 ## Tech stack
 
@@ -153,9 +181,10 @@ User accounts, data sources, grants, rules, model configurations, reports, bookm
 | Runtime | Java 21 (`maven.compiler.release=21`) |
 | Framework | Spring Boot 3.5.16, Spring MVC, Spring AOP |
 | Persistence | MyBatis-Plus 3.5.17, HikariCP |
+| Scheduling | Spring Boot Starter Quartz (JDBC JobStore in PostgreSQL) |
 | Model integration | LangChain4j 1.22.0 (`langchain4j-open-ai`, `langchain4j-ollama`) |
 | SQL parsing | JSqlParser 4.4 |
-| Metadata database | MySQL 8.0 |
+| Metadata database | PostgreSQL JDBC 42.7.11 |
 | Query drivers | H2 2.3.232, MySQL Connector/J 9.7.0, PostgreSQL JDBC 42.7.11 |
 | Logging | Log4j2 2.24.3 |
 | Retry | Spring Retry 2.0.13 |
@@ -166,17 +195,21 @@ User accounts, data sources, grants, rules, model configurations, reports, bookm
 
 - JDK 21. Spring Boot 3.5.16 requires at least JDK 17, but this project targets Java 21.
 - Maven 3.6.3 or newer; Maven 3.9.x is recommended.
-- MySQL 8.0 for the metadata database.
+- PostgreSQL 12+ for the metadata database (create the `rinbidb` database first).
 - Network access to an OpenAI-compatible LLM endpoint, or a local Ollama instance. Model endpoints are configured in the admin console after the first start, not in YAML.
 - Node.js 14.16 or newer only if you also run the frontend from this repository.
 
 ## Quick start
 
-### 1. Prepare MySQL
+### 1. Prepare PostgreSQL
 
-Create or allow the application to create a database named `rinbidb`. The default JDBC URL includes `createDatabaseIfNotExist=true`, so a user with database-creation privileges can start with an empty server.
+Create a database named `rinbidb`:
 
-The schema script at `src/main/resources/db/rinbidb-schema.sql` is idempotent and runs on every startup through `spring.sql.init.mode=always`.
+```sql
+CREATE DATABASE rinbidb;
+```
+
+The schema scripts at `src/main/resources/db/rinbidb-schema.sql` and `src/main/resources/db/quartz-schema.sql` are idempotent and run on every startup through `spring.sql.init.mode=always`. Quartz JDBC tables (`QRTZ_*`) are created in the same database. Historical data is not migrated automatically; after upgrading, sign in and re-enter data sources, models, and rules in the admin console.
 
 ### 2. Configure environment variables
 
@@ -185,14 +218,14 @@ Only the metadata database credentials are required. Model endpoints and API key
 Windows PowerShell:
 
 ```powershell
-$env:RINBI_DB_USERNAME = "root"
+$env:RINBI_DB_USERNAME = "postgres"
 $env:RINBI_DB_PASSWORD = "replace-with-your-password"
 ```
 
 Linux or macOS:
 
 ```bash
-export RINBI_DB_USERNAME="root"
+export RINBI_DB_USERNAME="postgres"
 export RINBI_DB_PASSWORD="replace-with-your-password"
 ```
 
@@ -265,9 +298,12 @@ DevTools is excluded from the executable package and does not affect production.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `RINBI_DB_URL` | `jdbc:mysql://localhost:3306/rinbidb?...` | Metadata MySQL JDBC URL. |
-| `RINBI_DB_USERNAME` | `root` | Metadata database username. |
+| `RINBI_DB_URL` | `jdbc:postgresql://localhost:5432/rinbidb` | Metadata PostgreSQL JDBC URL (v2.2+). |
+| `RINBI_DB_USERNAME` | `postgres` | Metadata database username. |
 | `RINBI_DB_PASSWORD` | `root123` | Metadata database password. |
+| `RINBI_SCHEDULE_MAX_PER_USER` | `20` | Maximum scheduled report tasks per user. |
+| `RINBI_SCHEDULE_MIN_INTERVAL_MINUTES` | `5` | Minimum scheduled-task interval in minutes; rejects per-second/per-minute cron expressions. |
+| `RINBI_SCHEDULE_ZONE` | `Asia/Shanghai` | Default time zone for scheduled tasks. |
 | `RINBI_SECRET` | `rinbi-local-dev-secret` | AES-256-GCM secret for stored data-source passwords and model API keys. Must be overridden in production; changing it makes existing ciphertexts unreadable. |
 | `RINBI_TOKEN_TTL_MINUTES` | `720` | Login-token lifetime in minutes. |
 | `RINBI_BOOTSTRAP_ENABLED` | `true` | Enables idempotent creation of the default administrator and demo data source. |
@@ -348,7 +384,7 @@ agent:
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `agent.report.storage-dir` | `data/reports` | Root directory for reports, templates, and bookmark template snapshots. Templates live in `templates/`, bookmark snapshots in `bookmarks/`; relative paths are resolved from the application working directory. Override with `RINBI_REPORT_DIR`. |
+| `agent.report.storage-dir` | `data/reports` | Root directory for reports, templates, bookmark snapshots, and scheduled-task snapshots. Templates live in `templates/`, bookmark snapshots in `bookmarks/`, scheduled-task snapshots in `schedules/`; relative paths are resolved from the application working directory. Override with `RINBI_REPORT_DIR`. |
 | `agent.report.max-upload-bytes` | `10485760` | Maximum template upload size (10MB). Keep it consistent with `spring.servlet.multipart.max-file-size`. |
 | `agent.report.max-template-rows` | `200` | Maximum template rows parsed into the prompt. |
 | `agent.report.max-template-columns` | `60` | Maximum template columns parsed into the prompt; also limits mapping coordinates. |
@@ -358,6 +394,22 @@ agent:
 | `agent.report.max-conversation-chars` | `120000` | Fallback report-conversation input budget. `llm_model.context_window_chars` takes precedence when configured. |
 | `agent.report.history-exchanges` | `4` | Maximum recent exchanges included when generating or adjusting a report. |
 | `agent.report.retention-days` | `7` | File-retention setting (reserved; the current version does not delete historical files automatically). |
+
+### Scheduled report tasks
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `agent.schedule.max-per-user` | `20` | Maximum scheduled tasks per user. Override with `RINBI_SCHEDULE_MAX_PER_USER`. |
+| `agent.schedule.min-interval-minutes` | `5` | Minimum interval in minutes. The backend compares the first two Cron fire times and rejects high-frequency schedules. |
+| `agent.schedule.zone` | `Asia/Shanghai` | Default schedule time zone used to interpret Cron expressions. |
+| `agent.schedule.executor.core-pool-size` | `8` | Core size of the dedicated report-export executor (steady-state concurrency). |
+| `agent.schedule.executor.max-pool-size` | `16` | Maximum size of the dedicated report-export executor (grows when the queue backs up). |
+| `agent.schedule.executor.queue-capacity` | `100` | Executor queue capacity; a trigger is rejected and an error is logged when the queue is full. |
+| `agent.schedule.executor.keep-alive-seconds` | `60` | Idle thread keep-alive time in seconds. |
+| `agent.schedule.executor.thread-name-prefix` | `report-schedule-` | Executor thread name prefix. |
+| `agent.schedule.executor.await-termination-seconds` | `60` | Maximum shutdown wait for running tasks, in seconds. |
+
+> Quartz `SimpleThreadPool` only triggers jobs. Report queries and POI filling are submitted to the dedicated `reportScheduleExecutor`, so long-running exports cannot occupy Quartz scheduling threads.
 
 - Keep Spring Multipart limits aligned: `spring.servlet.multipart.max-file-size: 10MB` and `max-request-size: 12MB`. Exceeding them returns a readable `400` from `GlobalExceptionHandler`.
 - `ReportService` never trusts model output: every SQL statement is checked again by `SqlGuard` and `QueryExecutor`; sheets must exist, coordinates must be valid 1-based positions, column names must exist in the result set, and `headerRow` must be before `startRow`. Writing to a non-top-left merged cell is rejected with a readable address.
@@ -468,8 +520,13 @@ The metadata schema is defined in `src/main/resources/db/rinbidb-schema.sql` and
 | `report_template` | Imported Excel template for an intelligent report conversation: display name, stored file name, sheet summary, latest execution plan, and owner. One template per conversation. |
 | `report_file` | Metadata and ownership of generated report files, including the originating `template_id`, the actual `database_key`, the export model `model_name`, and the turn's `plan_json`; the binary lives under `agent.report.storage-dir`. |
 | `report_bookmark` | Report bookmark: generated title (`template name_model name报表导出`), export model `model_name`, summary, independent template snapshot, actual data source, parameterized `plan_json`, source file/conversation, run count, and last generation time. |
+| `report_schedule` | Scheduled export task: title, Quartz Cron/time zone, status, independent template snapshot, data source, export model, no-parameter `plan_json`, source file, run count, and last status/error. |
+| `report_schedule_record` | Execution history for a scheduled task: trigger type, status, generated file, row count, elapsed time, message, and timestamps. |
+| `QRTZ_*` | Quartz JDBC JobStore tables, created by `db/quartz-schema.sql`. |
 
-> Upgrade note: the schema is created idempotently at startup (`CREATE TABLE IF NOT EXISTS`) and also runs idempotent `ALTER TABLE ... ADD COLUMN` statements for older metadata databases (for example `report_file.database_key` / `model_name` / `plan_json`, `report_bookmark.model_name`, and `llm_model.context_window_chars`). If the database account lacks `ALTER`, run the corresponding statements manually before starting; existing rows are preserved.
+> Conversation IDs are generated from the PostgreSQL sequence `conversation_id_seq` with a date segment: `conv-<yyyyMMdd>-<n>` for data Q&A and `rep-<yyyyMMdd>-<n>` for reports. The application no longer uses UUIDs or frontend-generated IDs.
+>
+> Upgrade note: v2.2 switches the metadata database to PostgreSQL. The schema is created idempotently at startup (`CREATE TABLE IF NOT EXISTS`). Historical data is not migrated automatically; re-enter data sources, models, and rules in the admin console. Quartz tasks are re-registered from `report_schedule` on startup.
 
 Important `data_source` fields:
 
@@ -486,8 +543,6 @@ Important `data_source` fields:
 | `init_script` | Optional classpath-relative initialization script, such as `db/demo.sql`. |
 | `enabled` | Whether the source is available for authorization and querying. |
 
-The startup script also migrates a legacy `user_data_source` table that stored connection columns directly. It moves connection data into `data_source` and preserves user grants. Review the script before running it against a database with custom changes.
-
 No manual dialect upkeep is required. Each schema text starts with the real database product read from JDBC metadata (for example `H2 2.3.232`), and the planning prompts require the model to use only syntax and functions supported by that product. A stale or incorrect `dialect` value therefore cannot make the model emit MySQL-only calls such as `DATE_FORMAT` against the H2 demo database.
 
 ## Authentication and authorization
@@ -496,8 +551,8 @@ No manual dialect upkeep is required. Each schema text starts with the real data
 - `POST /api/auth/login` accepts a username and password and returns an opaque token, `expiresAt`, and user information. Pending, disabled, or invalid accounts are rejected.
 - Tokens can be sent as `Authorization: Bearer <token>` or `X-Auth-Token: <token>`.
 - `AuthInterceptor` protects `/api/**` except `/api/auth/login`, `/api/auth/register`, and `/api/agent/health`. It returns a JSON `401 UNAUTHORIZED` response when authentication fails.
-- `GET /api/auth/me` returns the current user. `POST /api/auth/logout` destroys the current token.
-- Registration approval and account disabling are administrator-only. Disabling an account calls `AuthService.revokeUserSessions` and invalidates all of that user's current tokens.
+- `GET /api/auth/me` returns the current user. `PUT /api/auth/password` changes the current user's password after checking the old one; other sessions are revoked while the current token stays valid. `POST /api/auth/logout` destroys the current token.
+- Registration approval, account disabling, and password resets are administrator-only. Password resets revoke all sessions of the target user. Disabling an account calls `AuthService.revokeUserSessions` and invalidates all of that user's current tokens.
 - `/api/admin/**` is checked in `AdminService`, not only in the UI. A non-administrator receives `403`, even if the request is sent directly.
 - Rule reads are filtered by data-source access. Rule writes require the `ADMIN` role and access to the target data source.
 
@@ -559,6 +614,7 @@ Except for registration, login, and health, every endpoint requires an authentic
 | `POST` | `/register` | Submit a registration request. The account is pending and no token is returned. |
 | `POST` | `/login` | Sign in and return `token`, `expiresAt`, and user information. |
 | `GET` | `/me` | Return the current user. |
+| `PUT` | `/password` | Change the current user's password with `{"oldPassword":"...","newPassword":"..."}`. Keeps the current token and revokes other sessions. Returns `204`. |
 | `POST` | `/logout` | Destroy the current token and return `204`. |
 
 ### Agent (`/api/agent`)
@@ -596,6 +652,7 @@ Chat request:
 
 | Method | Path | Description |
 | --- | --- | --- |
+| `POST` | `/next-id?feature=DATA_QA` | Allocate the next conversation ID from PostgreSQL sequence `conversation_id_seq`. `feature=DATA_QA` returns `conv-<yyyyMMdd>-<n>`; `feature=REPORT` returns `rep-<yyyyMMdd>-<n>`. |
 | `POST` | `/rollover` | Create a new same-type conversation when the context is close to the model limit. Body: `conversationId`, `featureType` (`DATA_QA` / `REPORT`), optional `database`, optional `ruleIds`. Returns the new `conversationId`, compressed `summary`, `template` (for report conversations), `inputChars`, `inputLimit`, and `warnRatio`. |
 
 ### Intelligent reports (`/api/report`)
@@ -605,21 +662,39 @@ Chat request:
 | `POST` | `/templates` | `multipart/form-data` with `file` (`.xlsx` / `.xls`, max 10MB) and optional `conversationId`. Persists the template, creates the report conversation, and returns `templateId`, `templateName`, `downloadUrl`, and `sheetSummary`. Re-uploading for the same conversation returns `400`. |
 | `GET` | `/templates` | List templates imported by the current user so they can be downloaded again. |
 | `GET` | `/templates/{templateId}` | Download a template. Only the owner can access it; missing records or files return `404`. |
-| `POST` | `/chat` | JSON body with `conversationId` (required), optional `templateId`, `question`, `database`, and `ruleIds`. Generates or adjusts the report and returns a `ChatResponse` containing `report`, `template`, `sqlSpecs` (aliases, placeholder SQL when exposed, and parameters), `promptChars`, `inputChars`, and `inputLimit`. Exceeding the input budget returns `400 / INPUT_LIMIT`. |
+| `POST` | `/chat` | JSON body with `conversationId` (required), optional `templateId`, `question`, `database`, `ruleIds`, and `paramsEnabled`. When `paramsEnabled=false`, the model must emit SQL without `?` placeholders and `params: []`, so the report can be scheduled. Returns a `ChatResponse` containing `report`, `template`, `sqlSpecs`, `promptChars`, `inputChars`, and `inputLimit`. Exceeding the input budget returns `400 / INPUT_LIMIT`. |
 | `POST` | `/generate` | Legacy one-shot endpoint: equivalent to `POST /templates` followed by `POST /chat`. The template is still persisted and a report conversation is created. |
 | `GET` | `/files/{fileId}` | Download a generated report file. Only the owner can access it; missing records or files return `404`. |
-| `POST` | `/bookmarks` | Bookmark a report. Body: `{"fileId":128}`. The title is generated as `template name_model name报表导出`; the export model, summary, template snapshot, actual data source, and the turn's plan are stored; returns the bookmark view with `modelName`, `summary`, and `params`. |
+| `POST` | `/bookmarks` | Bookmark a report. Body: `{"fileId":128,"title":"optional custom name"}`. When `title` is omitted, it is generated as `template name_model name报表导出`; names must be unique per user (`400` `该收藏已存在` on duplicate). The export model, summary, template snapshot, actual data source, and the turn's plan are stored; returns the bookmark view with `modelName`, `summary`, and `params`. |
 | `GET` | `/bookmarks?page=1&size=10&title=&template=&database=&startDate=&endDate=` | Paginated bookmarks for the current user; returns `{ items, total, page, size }` and caps `size` at 100. Optional filters: bookmark title keyword, template-name keyword, data-source key, and a bookmark-date range (`startDate` / `endDate` in `yyyy-MM-dd`, end date inclusive). |
 | `GET` | `/bookmarks/{bookmarkId}` | Bookmark detail. |
 | `DELETE` | `/bookmarks/{bookmarkId}` | Delete a bookmark and its template snapshot; returns `204`. |
 | `POST` | `/bookmarks/{bookmarkId}/generate` | Re-generate with new values only: `{"params":[{"name":"year","value":"2027"}]}`. Reuses the saved SQL/template/data source and returns a `ChatResponse` with a new `report`; no model call. |
 | `GET` | `/bookmarks/{bookmarkId}/template` | Download the bookmark's template snapshot. |
 
+### Scheduled report tasks (`/api/report/schedules`)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/` | Create a task: `{"fileId":128,"cronExpression":"0 0 2 * * ?","zoneId":"Asia/Shanghai","title":"optional custom name"}`. The report must have no parameters. Task names must be unique per user (`400` `该任务已存在` on duplicate). Validates the Cron expression, minimum interval (5 minutes by default), and per-user quota (20 by default), then registers a Quartz job. |
+| `GET` | `/?page=1&size=10&keyword=&status=` | Paginated list. Regular users see only their own tasks; administrators see every user's tasks. `status` is `ACTIVE` or `PAUSED`. |
+| `GET` | `/{scheduleId}` | Task detail, including `nextRunAt`. |
+| `GET` | `/{scheduleId}/records?page=1&size=10` | Paginated execution history with generated file, status, row count, elapsed time, and failure message. |
+| `PUT` | `/{scheduleId}/cron` | Update execution time: `{"cronExpression":"0 0 3 * * ?","zoneId":"Asia/Shanghai"}`; re-validates and reschedules the Quartz trigger. |
+| `POST` | `/{scheduleId}/pause` | Pause the Quartz trigger while keeping the task and history. |
+| `POST` | `/{scheduleId}/resume` | Resume the task. |
+| `POST` | `/{scheduleId}/run` | Generate once immediately and return the execution record so the frontend can download the file. |
+| `DELETE` | `/{scheduleId}` | Delete the task, Quartz job, history, and template snapshot; returns `204`. |
+| `GET` | `/{scheduleId}/template` | Download the task's template snapshot. |
+| `GET` | `/{scheduleId}/records/{recordId}/file` | Download the file generated by one execution; the owner or an administrator can access it. |
+
+Creating a task copies the template snapshot and saved plan; execution performs only read-only SQL and POI filling, **without a model call**. Cron expressions use Quartz's 6/7-field format (`seconds minutes hours day-of-month month day-of-week [year]`); the backend compares the first two fire times and rejects high-frequency schedules below the configured minimum interval.
+
 **Report flow**
 
 1. Upload a template (`POST /templates`) — it is parsed with Apache POI and written to `<storage-dir>/templates`, and the metadata row is inserted into `report_template`.
 2. Send a requirement (`POST /chat`) — the prompt contains the database schema, the template structure, the last `agent.report.history-exchanges` exchanges, and the previous plan stored in `report_template.plan_json`.
-3. The model returns a complete `ReportPlan` (`sqls`, `cells`, `tables`, `summary`, `feasible`). User filter values must be written as `?` placeholders with ordered `sqls[].params`; the backend verifies that the placeholder count equals the parameter count.
+3. The model returns a complete `ReportPlan` (`sqls`, `cells`, `tables`, `summary`, `feasible`). When `paramsEnabled=true` (default), user filter values must be written as `?` placeholders with ordered `sqls[].params`; the backend verifies that the placeholder count equals the parameter count. When `paramsEnabled=false`, the prompt requires fixed filters and empty `params`, and the backend rejects any returned parameter so the report remains schedulable.
 4. Every SQL statement is validated again and executed through `QueryExecutor`. Statements with parameters use `PreparedStatement` binding (NUMBER / DATE / BOOLEAN are converted; STRING is bound as-is); coordinates, sheet names, column names, and merged regions are re-checked before POI fills the template.
 5. Each successful turn writes a new `report_file` row (`template_id`, `database_key`, export `model_name`, and the turn's `plan_json`), updates the template `plan_json`, and adds `promptChars` to `chat_conversation.input_chars`.
 6. A bookmark copies the template into `<storage-dir>/bookmarks` and stores the export model, data source, plan, and parameters in `report_bookmark`. Its title is `template name_model name报表导出`, and the plan summary is stored separately for the summary column. Re-generation executes the saved plan with new values and the saved fill mappings without calling the model. `sqlSpecs[].sql` is only returned when `agent.sql.expose-sql=true`; `params` is always returned.
@@ -680,6 +755,7 @@ Resolution order is user preference, then the global default, then the first ena
 | `GET` | `/users?page=1&size=10&keyword=&status=all` | Paginate users. Pending accounts are ordered first. Supports keyword and status filters. |
 | `POST` | `/users/{userId}/approve` | Approve a pending account or re-enable a disabled account. |
 | `POST` | `/users/{userId}/disable` | Disable an account. For a pending account this rejects the registration. An administrator cannot disable their own account. |
+| `POST` | `/users/{userId}/reset-password` | Reset a user's password with `{"newPassword":"..."}`. All sessions for that user are revoked. Administrators must change their own password through the profile dialog. |
 | `GET` | `/datasources?page=1&size=10&keyword=&enabled=all` | Paginate global data sources and include assigned-user counts. |
 | `POST` | `/datasources` | Create a data source. |
 | `PUT` | `/datasources/{dataSourceId}` | Update a data source. An empty password keeps the stored password. |
@@ -782,7 +858,7 @@ Because LangChain4j's streaming client exposes no cancellation hook, the provide
 
 | Field | Meaning |
 | --- | --- |
-| `conversationId` | Conversation identifier, generated when omitted. |
+| `conversationId` | Conversation identifier. When omitted, the backend generates it from the PostgreSQL sequence `conversation_id_seq` (`conv-<yyyyMMdd>-<n>` for data Q&A, `rep-<yyyyMMdd>-<n>` for reports). |
 | `status` | `SUCCESS`, `NOT_FEASIBLE`, `UNSAFE_SQL`, `OUTPUT_TOO_LARGE`, or `ERROR`. |
 | `answer` | User-facing Markdown answer, including readable explanations for failures. |
 | `reasoning` | Complete reasoning text when the model supports it. |
@@ -863,6 +939,7 @@ src/main/java/org/rin/
 ├─ history/                  # Conversation/message persistence, rollover and summaries
 ├─ model/                    # llm_model entity/mapper, runtime snapshot, per-user resolution, admin API
 ├─ report/                   # Excel reports: template store, plan validation, POI filling, file records, bookmarks, bookmark snapshots
+├─ schedule/                 # Quartz scheduled exports: cron validation, quota, history, runner, startup restore
 ├─ rule/                     # Statistical-rule service, entities, mappers and DTOs
 ├─ security/                 # AES-GCM encryption for data-source passwords
 ├─ exception/                # Business exceptions
@@ -873,7 +950,8 @@ src/main/resources/
 ├─ application-dev.yml       # Port, metadata database, limits and logging
 ├─ logback-dev.xml           # Log4j2 development configuration
 ├─ db/
-│  ├─ rinbidb-schema.sql     # Idempotent MySQL metadata schema
+│  ├─ rinbidb-schema.sql     # Idempotent PostgreSQL metadata schema
+│  ├─ quartz-schema.sql      # Quartz JDBC JobStore tables (PostgreSQL)
 │  ├─ demo.sql               # H2 demo data
 │  └─ postgres-stock-testdata.sql
 └─ prompts/
@@ -896,11 +974,15 @@ src/test/
 - Restrict `agent.web.allowed-origins` to the production frontend origin.
 - Terminate TLS at the reverse proxy and disable response buffering for the SSE endpoint.
 - Use HTTPS and avoid logging prompts, answers, credentials, or full connection strings.
-- Back up the metadata MySQL database and protect its credentials.
+- Back up the metadata PostgreSQL database and protect its credentials.
 - Replace in-memory token storage with a shared store if you run multiple backend instances.
-- Size the streaming executor, Hikari pools, MySQL connections, and reverse-proxy timeouts for the expected concurrency.
+- Size the streaming executor, Hikari pools, PostgreSQL connections, Quartz thread pool, and reverse-proxy timeouts for the expected concurrency.
 - Rotate the LLM key and data-source credentials regularly; changing the AES secret requires re-entering data-source passwords.
-- Review the schema migration script before upgrading a database that may contain legacy tables.
+- Historical data is not migrated automatically; re-enter production data sources and model credentials after upgrading to v2.2.
+
+## License
+
+Licensed under the [Apache License 2.0](../LICENSE). See [NOTICE](../NOTICE) for copyright and third-party component information.
 
 ## Related documentation
 

@@ -37,4 +37,13 @@ public class ReportChatRequest {
      * 本轮勾选的统计规则 ID；只有显式指定 database 时才允许使用。
      */
     private List<Long> ruleIds;
+
+    /**
+     * 是否启用查询参数：默认 true。
+     *
+     * <p>关闭后要求模型生成不带 {@code ?} 占位符的 SQL（params 为空数组），
+     * 生成的报表才能创建定时任务；开启时若模型产生输入参数，则不提供创建
+     * 定时任务入口。</p>
+     */
+    private Boolean paramsEnabled = Boolean.TRUE;
 }

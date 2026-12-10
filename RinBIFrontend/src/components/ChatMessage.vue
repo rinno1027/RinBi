@@ -120,6 +120,15 @@
                 {{ bookmarked ? '已收藏' : bookmarking ? '收藏中…' : '收藏' }}
               </button>
               <button
+                v-if="canCreateSchedule"
+                type="button"
+                class="report-schedule"
+                title="创建 Quartz 定时任务，到点自动按当前取数计划导出报表，不调用模型"
+                @click="openScheduleDialog"
+              >
+                定时任务
+              </button>
+              <button
                 type="button"
                 class="report-download"
                 :disabled="downloading"
@@ -128,6 +137,43 @@
                 {{ downloading ? '下载中…' : '下载 Excel' }}
               </button>
             </div>
+
+            <el-dialog
+              v-model="scheduleVisible"
+              title="创建报表定时任务"
+              width="540px"
+              append-to-body
+              class="schedule-create-dialog"
+              @closed="creatingSchedule = false"
+            >
+              <div class="schedule-create-meta">
+                <div class="schedule-create-title">
+                  {{ report ? report.fileName : '' }}
+                </div>
+                <div class="schedule-create-hint">
+                  任务会复用当前报表的模板快照与取数计划，按 Cron 自动导出 Excel，不调用模型。
+                </div>
+              </div>
+              <div class="schedule-create-field">
+                <span class="schedule-create-label">任务名称</span>
+                <el-input
+                  v-model="scheduleTitle"
+                  maxlength="200"
+                  show-word-limit
+                  clearable
+                  placeholder="留空使用默认名称"
+                />
+              </div>
+              <QuartzCron v-model="scheduleCron" />
+              <template #footer>
+                <el-button :disabled="creatingSchedule" @click="scheduleVisible = false">
+                  取消
+                </el-button>
+                <el-button type="primary" :loading="creatingSchedule" @click="submitSchedule">
+                  确认创建
+                </el-button>
+              </template>
+            </el-dialog>
 
             <div v-if="template" class="report-card template-card">
               <span class="report-badge template-badge">{{ templateKind }}</span>
@@ -261,13 +307,15 @@
 
 <script setup>
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import QueryResultTable from './QueryResultTable.vue'
+import QuartzCron from './QuartzCron.vue'
 import { renderMarkdown } from '../utils/markdown'
 import { exportAnswerPdf } from '../utils/pdf'
 import { formatElapsed, formatFileSize, formatTime, statusMeta } from '../utils/format'
 import {
   createReportBookmark,
+  createReportSchedule,
   downloadReportFile,
   downloadReportTemplate
 } from '../api/report'
@@ -291,6 +339,11 @@ const downloading = ref(false)
 const downloadingTemplate = ref(false)
 const bookmarking = ref(false)
 const bookmarked = ref(false)
+const scheduleVisible = ref(false)
+const scheduleTitle = ref('')
+const scheduleCron = ref('0 0 2 * * ?')
+const creatingSchedule = ref(false)
+const emit = defineEmits(['schedule-created'])
 
 const response = computed(() => props.message.response || {})
 const isStreaming = computed(() => Boolean(props.message.streaming))
@@ -338,6 +391,10 @@ const sqlParamGroups = computed(() => {
     })
     .filter((group) => group.params.length)
 })
+// 报表没有输入参数时才能创建定时任务（关闭“启用查询参数”后生成的报表）。
+const canCreateSchedule = computed(
+  () => Boolean(report.value) && sqlParamGroups.value.length === 0
+)
 // 智能报表会话绑定的模板；数据问答消息不会带 template。
 const template = computed(() => {
   const value = response.value.template
@@ -513,15 +570,77 @@ async function handleCreateBookmark() {
   if (!report.value || bookmarking.value || bookmarked.value) {
     return
   }
+  let title = ''
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '请输入收藏名称；留空将使用默认名称「模板名称_模型名称报表导出」。',
+      '收藏报表',
+      {
+        confirmButtonText: '收藏',
+        cancelButtonText: '取消',
+        inputPlaceholder: '留空使用默认名称',
+        inputValidator: (input) => {
+          const text = String(input || '').trim()
+          if (text.length > 200) {
+            return '收藏名称不能超过 200 个字符'
+          }
+          return true
+        },
+        distinguishCancelAndClose: true
+      }
+    )
+    title = String(value || '').trim()
+  } catch (error) {
+    return
+  }
   bookmarking.value = true
   try {
-    await createReportBookmark({ fileId: report.value.fileId })
+    await createReportBookmark({ fileId: report.value.fileId, title: title || undefined })
     bookmarked.value = true
     ElMessage.success('已收藏，可在右上角“报表收藏”中修改参数并重新生成')
   } catch (error) {
     ElMessage.error(error && error.message ? `收藏失败：${error.message}` : '收藏失败，请稍后重试')
   } finally {
     bookmarking.value = false
+  }
+}
+
+function openScheduleDialog() {
+  if (!report.value) {
+    return
+  }
+  scheduleTitle.value = ''
+  scheduleCron.value = '0 0 2 * * ?'
+  scheduleVisible.value = true
+}
+
+async function submitSchedule() {
+  if (!report.value || creatingSchedule.value) {
+    return
+  }
+  const cron = String(scheduleCron.value || '').trim()
+  if (!cron) {
+    ElMessage.warning('请选择执行频率或填写 Cron 表达式')
+    return
+  }
+  creatingSchedule.value = true
+  try {
+    const schedule = await createReportSchedule({
+      fileId: report.value.fileId,
+      cronExpression: cron,
+      title: String(scheduleTitle.value || '').trim() || undefined
+    })
+    scheduleVisible.value = false
+    ElMessage.success('定时任务已创建，已跳转到定时任务界面')
+    emit('schedule-created', schedule)
+  } catch (error) {
+    if (error.status !== 401) {
+      ElMessage.error(
+        error && error.message ? `创建定时任务失败：${error.message}` : '创建定时任务失败，请稍后重试'
+      )
+    }
+  } finally {
+    creatingSchedule.value = false
   }
 }
 

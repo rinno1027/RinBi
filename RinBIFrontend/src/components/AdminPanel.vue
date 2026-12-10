@@ -76,7 +76,7 @@
             <span class="admin-time">{{ formatDateTime(row.createdAt) || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="166" fixed="right">
+        <el-table-column label="操作" width="236" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status !== 1"
@@ -98,6 +98,15 @@
             >
               {{ row.status === 2 ? '拒绝申请' : '禁用账号' }}
             </el-button>
+            <el-button
+              v-if="row.id !== currentUser?.id"
+              link
+              type="warning"
+              size="small"
+              @click="openResetPassword(row)"
+            >
+              重置密码
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -116,14 +125,78 @@
         />
       </div>
     </section>
+
+    <el-dialog
+      v-model="resetVisible"
+      title="重置用户密码"
+      width="min(480px, 94vw)"
+      append-to-body
+      :close-on-click-modal="false"
+      destroy-on-close
+      class="profile-dialog"
+      @closed="handleResetClosed"
+    >
+      <div v-if="resetTarget" class="admin-reset-target">
+        <span>目标用户</span>
+        <strong>{{ resetTarget.displayName || resetTarget.username }}</strong>
+        <span>@{{ resetTarget.username }}</span>
+      </div>
+      <p class="admin-reset-hint">
+        重置后该用户的全部在线会话会立即失效，需要使用新密码重新登录。
+      </p>
+      <el-form
+        ref="resetFormRef"
+        :model="resetForm"
+        :rules="resetRules"
+        label-width="88px"
+        @submit.prevent
+      >
+        <el-form-item label="新密码" prop="newPassword">
+          <el-input
+            v-model="resetForm.newPassword"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            placeholder="请输入 8-64 位新密码"
+            @keyup.enter="submitResetPassword"
+          />
+        </el-form-item>
+        <el-form-item label="确认密码" prop="confirmPassword">
+          <el-input
+            v-model="resetForm.confirmPassword"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            placeholder="请再次输入新密码"
+            @keyup.enter="submitResetPassword"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="resetVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="resettingPassword"
+          @click="submitResetPassword"
+        >
+          确认重置
+        </el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { approveAdminUser, disableAdminUser, fetchAdminUsers } from '../api/admin'
+import {
+  approveAdminUser,
+  disableAdminUser,
+  fetchAdminUsers,
+  resetAdminUserPassword
+} from '../api/admin'
 import { formatDateTime } from '../utils/format'
+import { confirmPasswordValidator, validatePassword } from '../utils/password'
 
 const props = defineProps({
   currentUser: {
@@ -143,6 +216,24 @@ const loadingUsers = ref(false)
 const actionUserId = ref(null)
 
 const pageError = ref('')
+
+const resetVisible = ref(false)
+const resetTarget = ref(null)
+const resetFormRef = ref(null)
+const resetForm = reactive({
+  newPassword: '',
+  confirmPassword: ''
+})
+const resettingPassword = ref(false)
+const resetRules = {
+  newPassword: [{ validator: validatePassword, trigger: ['blur', 'change'] }],
+  confirmPassword: [
+    {
+      validator: confirmPasswordValidator(() => resetForm.newPassword),
+      trigger: ['blur', 'change']
+    }
+  ]
+}
 
 function statusKey(status) {
   if (Number(status) === 2) {
@@ -270,6 +361,49 @@ async function handleDisable(user) {
     reportError(error, '账号状态更新失败')
   } finally {
     actionUserId.value = null
+  }
+}
+
+/**
+ * 打开重置密码弹框；当前管理员自身只能通过右上角个人中心修改密码。
+ */
+function openResetPassword(user) {
+  if (!user || user.id === props.currentUser?.id) {
+    return
+  }
+  resetTarget.value = user
+  resetForm.newPassword = ''
+  resetForm.confirmPassword = ''
+  resetVisible.value = true
+}
+
+function handleResetClosed() {
+  resetTarget.value = null
+  resetForm.newPassword = ''
+  resetForm.confirmPassword = ''
+}
+
+async function submitResetPassword() {
+  if (resettingPassword.value || !resetTarget.value) {
+    return
+  }
+  const valid = await resetFormRef.value?.validate().catch(() => false)
+  if (!valid) {
+    return
+  }
+  const target = resetTarget.value
+  resettingPassword.value = true
+  try {
+    await resetAdminUserPassword(target.id, resetForm.newPassword)
+    ElMessage.success(
+      `已重置 ${target.displayName || target.username} 的密码，该用户需重新登录`
+    )
+    resetVisible.value = false
+    await loadUsers()
+  } catch (error) {
+    reportError(error, '密码重置失败')
+  } finally {
+    resettingPassword.value = false
   }
 }
 

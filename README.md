@@ -1,5 +1,19 @@
 # RinBi
 
+## v2.2 更新亮点
+
+| 能力 | 说明 |
+| --- | --- |
+| **PostgreSQL 元数据库** | 系统主数据库由 MySQL 切换为 PostgreSQL（默认 `localhost:5432/rinbidb`，账号 `postgres/root123`）；建表脚本改为 PostgreSQL 幂等 DDL。历史数据不提供自动迁移，数据源与模型请在管理控制台重新填写 |
+| **Quartz 定时任务框架** | 引入 Spring Boot Quartz，使用 JDBC JobStore，任务与触发器保存在 PostgreSQL 的 `QRTZ_*` 表中；应用启动时自动把数据库中的任务同步到调度器。Quartz `SimpleThreadPool` 只负责触发，实际报表导出由专用线程池异步执行 |
+| **查询参数开关** | 上传模板后可在侧栏切换「启用查询参数」。开启时模型可把年份、月份等抽取为 `?` 参数；关闭后模型生成不带参数的 SQL，可直接创建定时任务 |
+| **报表定时导出** | 报表生成结果旁新增「定时任务」按钮（与「收藏」并列）。用户通过可视化组件选择按间隔/每天/每周/每月/每年，自动生成 Quartz Cron；后端创建任务并自动跳转到任务界面。导出复用收藏同款的模板快照与取数计划，**执行时不调用模型** |
+| **名称可编辑且唯一** | 创建报表收藏与定时任务时可自定义名称；同一用户下名称必须唯一，重复时分别提示「该收藏已存在」/「该任务已存在」 |
+| **高频任务与数量限制** | 后端校验 Cron 表达式并计算前两次触发间隔，默认最小间隔 5 分钟，屏蔽每秒/每分钟等高频任务；每个用户最多创建 20 个任务，上限可通过 `agent.schedule.max-per-user` 配置 |
+| **任务管理界面** | 独立「定时任务」页面分页展示任务，关键信息单行呈现；支持查看历史生成记录、立即生成、修改执行时间、停止/恢复与删除；管理员可查看和操作全部用户的任务 |
+| **个人中心与密码管理** | 点击右上角用户信息打开个人中心，可查看账号信息并修改密码；修改成功后保留当前登录、吊销其他设备会话。管理员可在「用户管理」中为任意用户重置密码，重置后目标用户需使用新密码重新登录 |
+| **数据库序列会话 ID** | 数据问答与智能报表共用 PostgreSQL 序列 `conversation_id_seq`，生成 `conv-<yyyyMMdd>-<序号>` / `rep-<yyyyMMdd>-<序号>`；前端通过 `POST /api/conversations/next-id` 取号，系统不再使用 UUID 或前端随机会话 ID |
+
 ## v2.1.1 更新亮点
 
 | 能力 | 说明 |
@@ -22,13 +36,9 @@ English module docs: [Frontend](RinBIFrontend/README.en.md) | [Backend](RinBIBac
 
 RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent：
 - **数据问答**：用户用自然语言提问，后端自动读取数据库 Schema、生成只读 SQL、经过安全校验后执行，并返回 Markdown 分析结果与结构化数据表格。实测本地部署7B参数的deepseek-r1已经可以实现基本的分析功能，数据越复杂对模型的要求就越高。
-- **智能报表**：**独创智能报表引擎**，上传 Excel 模板后即可用自然语言生成并多轮调整报表文件，告别繁琐的报表功能开发与数据库适配。该功能对模型的起点能力要求较高，建议选择常规大模型。用户可选择收藏报表结果，后续就可以在**报表收藏**界面输入参数点击生成，后端自动获取填充计划生成报表，无需再调用模型，**真正实现将AI能力转换为实际生产力**。
+- **智能报表**：**独创智能报表引擎**，上传 Excel 模板后即可用自然语言生成并多轮调整报表文件，告别繁琐的报表功能开发与数据库适配。该功能对模型的起点能力要求较高，建议选择常规大模型。用户可选择收藏报表结果或者创建定时任务，后续就可以在**报表收藏**界面输入参数点击生成或者在**定时任务**界面查看定时生成结果，后端自动获取填充计划生成报表，无需再调用模型，**真正实现将AI能力转换为实际生产力**。
 
 安全定位：这是一个**只读分析助手**，不是通用 SQL 执行器。所有查询都必须经过 `SqlGuard`，非 `SELECT` / `WITH ... SELECT` 语句会被拒绝。应用通过关联数据库账号实现表和数据的查询权限管理，**建议先在数据库中设置和分配只读账号**。
-
-## 为什么开发这个agent
-
-作者本人觉得AI最擅长的事情其实还是对已知的数据做计算和分析，我要做的就是规划设计并划定安全边界，然后让AI在这个范围内发挥它的特长。由于资源有限作者没有对所有类型的数据库逐一测试，只测试了三种通用开源（mysql,postgresql,h2）的数据库。分析结果的准确度主要看模型的能力，支持连接Ollama本地模型。
 
 ## 功能特性
 
@@ -39,6 +49,7 @@ RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent
 - **上下文管理与续接（v2.1）**：按当前模型的上下文窗口计算会话预算；达到 `agent.context.warn-ratio`（默认 75%）时提示新建会话，后端压缩摘要、复制报表模板、复用数据源与统计规则；前端显示全屏加载并自动补发原问题，切换模型后立即刷新字符数上限。
 - **智能报表**：上传 `.xlsx` / `.xls` 模板后，用自然语言生成或调整报表；Apache POI 解析模板，模型返回“SQL 别名 → 单元格/表格区域”计划，后端校验后执行只读 SQL 并回填，每轮输出新的 Excel 文件。
 - **报表参数化与收藏（v2.1.1）**：模型把用户提供的年份、月份、部门等筛选值抽取为 `?` 占位符，后端用 `PreparedStatement` 绑定执行；生成结果可收藏，之后在右上角「报表收藏」独立页面中查看名称/摘要、修改参数，并按保存的 SQL 计划与模板快照直接重新导出，不经过模型。
+- **报表定时任务（v2.2）**：上传模板后可关闭「启用查询参数」，让模型生成不带占位符的 SQL；在报表结果旁点击「定时任务」选择执行频率或 Quartz Cron，即可创建定时导出任务。任务复用模板快照与取数计划，到点自动执行并记录历史，**不调用模型**。
 - **结构化结果与图表**：响应包含 `answer`（Markdown）、`table`（列/行）与最多 4 个受约束 `charts`；前端渲染表格、分页、SQL 追溯与响应式 ECharts 图表。
 - **业务化输出**：查询结果的列名优先使用数据库表/字段注释；模型答案、思考过程、图表标题中的真实表名/字段名会被替换为业务名称，SSE 分片同样在服务端完成替换。
 - **统计规则（业务口径）**：按数据源维护可复用的计算公式与业务约束，拥有该数据源权限的登录用户都能查看，并在提问时勾选需要遵循的规则；规则以 JSON 注入查询规划提示词，约束过滤、连接、时间窗口、去重与聚合口径。规则代码全局唯一，仅管理员可新增、修改、删除，单次最多注入 50 条。
@@ -49,6 +60,8 @@ RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent
 
 - **数据源与授权**：连接配置统一保存在 `data_source`，用户权限保存在 `user_data_source`；支持 H2 / MySQL / PostgreSQL 等，连接池按配置版本自动重建，管理员修改后下一次查询生效。
 - **会话与历史持久化**：会话上下文按用户 + `conversationId` 隔离；每轮问答持久化到 `chat_conversation` / `chat_message`，服务重启后可从历史恢复并继续追问。
+- **PostgreSQL 与 Quartz（v2.2）**：元数据库、报表收藏、定时任务与 Quartz 触发器统一保存在 PostgreSQL；启动时幂等建表并自动恢复数据库中的定时任务。历史配置由管理员在系统中重新填写，不提供自动迁移脚本。
+- **数据库序列会话 ID（v2.2）**：数据问答与智能报表的 `conversationId` 统一由 PostgreSQL 序列 `conversation_id_seq` 生成，不再使用 UUID 或前端随机字符串，避免多实例/并发下的重复风险。
 - **模型与摘要兜底**：模型解析顺序为「用户偏好 → 全局默认 → 第一个启用模型」，停用或删除自动回退；摘要优先由模型生成，失败立即回退本地摘要，续接流程不因模型异常中断。
 - **资源与执行保护**：最大行数、结果字符数、查询超时、Schema 字符数、模型整理数据量、报表单轮/会话输入均有上限；瞬时数据库异常自动重试，执行层再次校验 SQL。
 - **报表链路可靠**：模板与报表文件持久化并记录归属；一个会话一个模板；续接时复制独立的模板记录与文件，删除任一会话不影响另一个；计划中的工作表、坐标、列名与合并区域都会校验。
@@ -60,7 +73,7 @@ RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent
 - **只读 SQL 双重校验**：JSqlParser 解析后拒绝写操作、多语句、危险函数、文件导出与系统表访问；`QueryExecutor` 执行前再次校验，只允许单条 `SELECT` / `WITH ... SELECT`。
 - **敏感信息加密**：数据源密码与模型 API Key 均使用 AES-256-GCM 加密落库；模型接口只返回展示信息，不返回服务地址与密钥。
 - **输出安全**：图表只接受白名单字段，前端使用 DOMPurify 清洗 Markdown，不执行模型输出的 HTML/JS；请求/响应日志默认关闭，避免提示词与业务数据外泄。
-- **最小权限与隔离**：数据源、模板与报表文件均按 `user_id` 校验归属；下载路径必须位于存储根目录内；管理员配置权限与普通用户查询权限分离。
+- **最小权限与隔离**：数据源、模板与报表文件均按 `user_id` 校验归属；下载路径必须位于存储根目录内；管理员配置权限与普通用户查询权限分离。定时任务同样按用户隔离，普通用户只能操作自己的任务，管理员可查看和操作全部用户任务；定时任务执行时仍会重新校验数据源授权与只读 SQL。
 
 ## 技术栈
 
@@ -68,10 +81,11 @@ RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent
 | --- | --- |
 | 运行时 | Java 21（`maven.compiler.release=21`） |
 | 后端 | Spring Boot 3.5.16、Spring MVC（Spring Framework 6.2.19）、Spring Retry 2.0.13、Spring AOP、MyBatis-Plus 3.5.17 |
+| 调度 | Spring Boot Starter Quartz（JDBC JobStore，任务表保存在 PostgreSQL） |
 | 模型 | LangChain4j 1.22.0（`langchain4j-open-ai`、`langchain4j-ollama`，OpenAI 兼容协议） |
 | SQL 安全 | JSqlParser 4.4、JdbcTemplate、HikariCP 6.3.3 |
 | 报表 | Apache POI 5.4.1（`poi` + `poi-ooxml`，Excel 模板解析与回填） |
-| 数据库 | H2 2.3.232（演示）、MySQL Connector/J 9.7.0、PostgreSQL JDBC 42.7.11 |
+| 数据库 | 元数据库 PostgreSQL 42.7.11；查询数据源支持 H2 2.3.232、MySQL Connector/J 9.7.0、PostgreSQL |
 | 日志 | Log4j2 2.24.3（`spring-boot-starter-log4j2`） |
 | 测试 | JUnit Jupiter 5.12.2、Spring Boot Test、Mockito 5.17.0、MockMvc |
 | 开发 | Spring Boot DevTools 3.5.16（热部署 / LiveReload） |
@@ -90,14 +104,16 @@ RinBIBackend/
 │  ├─ history/               # 历史会话与消息持久化、上下文续接（摘要 + 新建会话）
 │  ├─ model/                 # 模型配置：llm_model 表、运行时快照、按用户解析与管理员接口
 │  ├─ report/                # 智能报表：模板存储与解析、计划校验、POI 回填、文件记录与下载、报表收藏与模板快照
+│  ├─ schedule/              # Quartz 定时任务：创建/暂停/恢复/删除、执行历史、无模型导出、启动恢复
 │  ├─ rule/                  # 统计规则 CRUD、数据源权限校验、对话规则提示词注入
 │  ├─ security/              # 数据源密码 AES-GCM 加解密
 │  ├─ exception/             # 业务异常
 │  └─ web/                   # 统一异常响应
 ├─ src/main/resources/
 │  ├─ application.yml        # 主配置
-│  ├─ application-dev.yml    # 元数据库、端口、日志与 Agent 配置
-│  ├─ db/rinbidb-schema.sql  # MySQL 8.0 幂等建表脚本
+│  ├─ application-dev.yml    # PostgreSQL 元数据库、Quartz、端口、日志与 Agent 配置
+│  ├─ db/rinbidb-schema.sql  # PostgreSQL 幂等建表脚本
+│  ├─ db/quartz-schema.sql   # Quartz JDBC JobStore 表结构（PostgreSQL）
 │  ├─ db/demo.sql            # H2 演示数据（UTF-8）
 │  └─ prompts/               # 规划 / 结果整理 / 会话摘要系统提示词
 ├─ src/test/java/org/rin/    # 单元测试与接口流程测试
@@ -155,8 +171,24 @@ ReportController ─► ReportService
    └─ HistoryService ───────► feature_type=REPORT，response JSON 含 report / template / sqlSpecs，可恢复并继续调整
 ```
 
+定时任务在报表生成结果旁创建，复用同一套模板快照与取数计划，由 Quartz 触发；执行时只做只读取数与 POI 回填，不经过模型：
 
-元数据（用户、数据源、授权关系、统计规则、历史）统一保存在本地 MySQL 8.0 的 `rinbidb` 库，由 MyBatis-Plus 访问；被查询的业务库则按全局数据源配置动态创建只读连接池。
+```text
+浏览器 ── POST /api/report/schedules ──► ReportScheduleController
+                                              │
+                                              ▼
+                                    ReportScheduleService
+    ├─ Cron 校验 + 最小间隔 + 用户数量上限 ──► 注册 Quartz Job/Trigger（PostgreSQL QRTZ_* 表）
+    ├─ 模板快照落盘（storage-dir/schedules）+ report_schedule 元信息
+    └─ Quartz 触发 ──► ReportScheduleJob ──► reportScheduleExecutor（专用线程池）
+                           └─ ReportScheduleRunner
+                               ├─ ReportService.renderSavedPlan（复用模板 + 计划，不调用模型）
+                               ├─ report_file + report_schedule_record 落库
+                               └─ 更新 run_count / last_run_at / last_status / last_error
+```
+
+
+元数据（用户、数据源、授权关系、统计规则、历史、报表收藏、定时任务与 Quartz 触发器）统一保存在本地 PostgreSQL 的 `rinbidb` 库，由 MyBatis-Plus 与 Quartz 访问；被查询的业务库则按全局数据源配置动态创建只读连接池，仍支持 H2 / MySQL / PostgreSQL。
 
 ## 快速开始
 
@@ -164,24 +196,24 @@ ReportController ─► ReportService
 
 - JDK 21（`pom.xml` 中 `java.version=21`；Spring Boot 3.5.16 最低要求 JDK 17）
 - Maven 3.6.3+（推荐 3.9.x；`maven-compiler-plugin` 3.14.1 要求 Maven ≥ 3.6.3）
-- MySQL 8.0（保存用户、数据源与历史会话；`createDatabaseIfNotExist=true` 会自动建库）
+- PostgreSQL 12+（保存用户、数据源、历史会话、报表收藏、定时任务与 Quartz 触发器；需先创建 `rinbidb` 数据库）
 - Node.js 14.16+（前端构建使用 Vite 2，兼容该版本）
 - 可访问的 LLM 服务；或本地 Ollama（可选）。模型地址与 API Key 在首次启动后由管理员在「管理控制台 → 模型配置」录入，不需要写进配置文件
 
 ### 1. 配置环境变量
 
-模型地址、模型名与 API Key 不再写在配置文件里，而是保存在元数据库 `llm_model` 表（API Key 使用 AES-GCM 加密）。首次启动只需准备元数据库连接，登录后在「管理控制台 → 模型配置」新增模型即可：
+模型地址、模型名与 API Key 不再写在配置文件里，而是保存在元数据库 `llm_model` 表（API Key 使用 AES-GCM 加密）。首次启动只需准备 PostgreSQL 元数据库连接（先执行 `CREATE DATABASE rinbidb;`），登录后在「管理控制台 → 模型配置」新增模型即可：
 
 ```powershell
 # Windows PowerShell
-$env:RINBI_DB_URL = "jdbc:mysql://localhost:3306/rinbidb?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
-$env:RINBI_DB_USERNAME = "root"
+$env:RINBI_DB_URL = "jdbc:postgresql://localhost:5432/rinbidb"
+$env:RINBI_DB_USERNAME = "postgres"
 $env:RINBI_DB_PASSWORD = "你的密码"
 ```
 
 ```bash
 # Linux / macOS
-export RINBI_DB_USERNAME="root"
+export RINBI_DB_USERNAME="postgres"
 export RINBI_DB_PASSWORD="你的密码"
 ```
 
@@ -189,9 +221,12 @@ export RINBI_DB_PASSWORD="你的密码"
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `RINBI_DB_URL` | `jdbc:mysql://localhost:3306/rinbidb?...` | 元数据库 JDBC URL |
-| `RINBI_DB_USERNAME` | `root` | 元数据库账号 |
+| `RINBI_DB_URL` | `jdbc:postgresql://localhost:5432/rinbidb` | 元数据库 JDBC URL（v2.2 起为 PostgreSQL） |
+| `RINBI_DB_USERNAME` | `postgres` | 元数据库账号 |
 | `RINBI_DB_PASSWORD` | `root123` | 元数据库密码 |
+| `RINBI_SCHEDULE_MAX_PER_USER` | `20` | 每个用户可创建的定时任务数量上限 |
+| `RINBI_SCHEDULE_MIN_INTERVAL_MINUTES` | `5` | 定时任务最小执行间隔（分钟），用于屏蔽高频任务 |
+| `RINBI_SCHEDULE_ZONE` | `Asia/Shanghai` | 定时任务默认时区 |
 | `RINBI_SECRET` | `rinbi-local-dev-secret` | 数据源密码与模型 API Key 的 AES-GCM 加密密钥，生产必须覆盖；更换后旧密文无法解密，需要重新录入 |
 | `RINBI_TOKEN_TTL_MINUTES` | `720` | 登录 token 有效期（分钟） |
 | `RINBI_BOOTSTRAP_ENABLED` | `true` | 是否初始化默认管理员与演示数据源 |
@@ -208,11 +243,21 @@ export RINBI_DB_PASSWORD="你的密码"
 mvn spring-boot:run
 ```
 
-默认激活 `dev` profile，端口 `8080`。启动时会自动执行 `db/rinbidb-schema.sql` 建表，并在首次启动时创建设置中的管理员账号与 H2 演示数据源（默认 `admin / admin123`）。健康检查无需登录：
+默认激活 `dev` profile，端口 `8080`。启动时会自动执行 `db/rinbidb-schema.sql` 与 `db/quartz-schema.sql` 建表，并在首次启动时创建设置中的管理员账号与 H2 演示数据源（默认 `admin / admin123`）。Quartz 使用 PostgreSQL JDBC JobStore，任务与触发器保存在 `QRTZ_*` 表。健康检查无需登录：
 
 ```bash
 curl http://localhost:8080/api/agent/health
 ```
+
+### PostgreSQL 数据库准备（v2.2）
+
+v2.2 起系统元数据库由 MySQL 切换为 PostgreSQL。手工创建数据库后启动即可自动建表：
+
+```sql
+CREATE DATABASE rinbidb;
+```
+
+历史数据不提供自动迁移脚本。升级后请登录管理控制台，重新填写查询数据源、模型配置与统计规则；报表模板和业务报表可在新系统中重新上传/生成。
 
 ### 热部署（开发环境）
 
@@ -265,7 +310,7 @@ curl -X POST http://localhost:8080/api/agent/chat \
   -d "{\"question\":\"2026 年各产品类别的销售额排名\"}"
 ```
 
-首次请求会自动创建 `conversationId`；后续请求带上该 id 即可延续上下文。问答会同时写入历史表，可通过 `/api/history/conversations` 查询与恢复。
+首次请求由后端从 PostgreSQL 序列 `conversation_id_seq` 生成 `conversationId`（数据问答为 `conv-<yyyyMMdd>-<序号>`，智能报表为 `rep-<yyyyMMdd>-<序号>`）；后续请求带上该 id 即可延续上下文。前端不再生成 UUID 或随机会话 ID。问答会同时写入历史表，可通过 `/api/history/conversations` 查询与恢复。
 
 ### 5. 中途停止生成
 
@@ -342,7 +387,7 @@ agent:
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `agent.report.storage-dir` | `data/reports` | 报表、模板与收藏模板快照的保存根目录，相对路径基于应用启动目录；模板保存在 `templates/`，收藏快照保存在 `bookmarks/`，可用 `RINBI_REPORT_DIR` 覆盖 |
+| `agent.report.storage-dir` | `data/reports` | 报表、模板、收藏与定时任务模板快照的保存根目录，相对路径基于应用启动目录；模板保存在 `templates/`，收藏快照保存在 `bookmarks/`，定时任务快照保存在 `schedules/`，可用 `RINBI_REPORT_DIR` 覆盖 |
 | `agent.report.max-upload-bytes` | `10485760` | 模板上传上限（10MB），需与 `spring.servlet.multipart.max-file-size` 保持一致 |
 | `agent.report.max-template-rows` | `200` | 构造提示词时最多解析的模板行数 |
 | `agent.report.max-template-columns` | `60` | 构造提示词时最多解析的模板列数，同时限制映射坐标 |
@@ -353,11 +398,28 @@ agent:
 | `agent.report.history-exchanges` | `4` | 生成报表时最多带上的历史问答轮数，避免多轮调整时上下文无限增长 |
 | `agent.report.retention-days` | `7` | 文件保留天数配置（预留，当前版本不会自动删除历史文件） |
 
+### 报表定时任务
+
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `agent.schedule.max-per-user` | `20` | 每个用户可创建的定时任务数量上限，可用 `RINBI_SCHEDULE_MAX_PER_USER` 覆盖 |
+| `agent.schedule.min-interval-minutes` | `5` | 最小执行间隔（分钟）；后端比较 Cron 前两次触发时间，拒绝每秒/每分钟等高频任务 |
+| `agent.schedule.zone` | `Asia/Shanghai` | 新建任务的默认时区，Cron 表达式按该时区解释 |
+| `agent.schedule.executor.core-pool-size` | `8` | 报表导出专用线程池核心线程数（常态并发数） |
+| `agent.schedule.executor.max-pool-size` | `16` | 报表导出专用线程池最大线程数（队列积压时扩容） |
+| `agent.schedule.executor.queue-capacity` | `100` | 专用线程池任务队列容量；队列满时本次触发会被拒绝并记录错误日志 |
+| `agent.schedule.executor.keep-alive-seconds` | `60` | 空闲线程存活时间（秒） |
+| `agent.schedule.executor.thread-name-prefix` | `report-schedule-` | 线程名前缀 |
+| `agent.schedule.executor.await-termination-seconds` | `60` | 应用关闭时等待任务完成的最长时间（秒） |
+
+> Quartz 的 `SimpleThreadPool` 只负责触发调度；报表取数、POI 回填等耗时操作提交到 `reportScheduleExecutor` 专用线程池，避免耗时任务占满 Quartz 调度线程。
+
 - Spring Multipart 默认限制需同步调整：`spring.servlet.multipart.max-file-size: 10MB`、`max-request-size: 12MB`；超过限制由 `GlobalExceptionHandler` 返回可读的 400 错误。
 - `ReportService` 不信任模型输出：SQL 逐条经过 `SqlGuard` 与 `QueryExecutor` 的只读校验；工作表必须存在、行列坐标必须在 1-based 有效范围内、列名必须能在结果集中找到；表格 `headerRow` 必须小于数据起始行 `startRow`，写入合并区域非左上角会被拒绝并提示正确地址。
 - 上传接口缺少 `file` 或必填参数、文件超过限制、扩展名不合法时统一返回 `400`，前端直接展示后端错误信息；同一 `conversationId` 重复导入模板同样返回 `400`。
 - 模板与报表文件都按 `user_id` 校验归属，下载时校验解析后的路径必须位于存储根目录内；模板记录写入 `report_template`（一个会话唯一），生成文件写入 `report_file`（`template_id` 记录来源模板，`database_key` 与 `plan_json` 记录本轮实际执行的数据源与计划）。
 - 用户筛选值必须由模型抽取到 `sqls[].params` 并用 `?` 占位符替换；后端在执行前核对占位符数量与参数数量，完全一致才用 `PreparedStatement` 绑定执行，数量不一致直接拒绝，避免绑定错位查询错误数据。
+- 智能报表支持关闭查询参数（`paramsEnabled=false`）：提示词要求模型输出无占位符 SQL 且 `params` 为空数组，后端会再次校验；只有无输入参数的报表才能创建定时任务。
 - 收藏会复制一份模板快照到 `bookmarks/`，并保存数据源、计划与参数；删除原报表会话或模板不会影响收藏，但收藏仍按 `user_id` 隔离，重新生成时会再次校验用户对数据源的授权。
 - 单轮提示词超过 `max-prompt-chars` 或会话累计输入超过模型对应的上下文上限时返回 `400 / INPUT_LIMIT`，前端会引导创建新会话（自动复用模板并带入摘要）。
 
@@ -420,7 +482,7 @@ agent:
 
 - 登录成功后返回不透明 token，通过 `Authorization: Bearer <token>` 或 `X-Auth-Token` 发送；`/api/auth/login`、`/api/auth/register` 与 `/api/agent/health` 不需要登录，其余 `/api/**` 都会被 `AuthInterceptor` 拦截。
 - 新账号通过 `POST /api/auth/register` 提交申请，密码要求 8-64 位、用户名要求 3-32 位字母/数字/下划线；账号初始 `status=2`（待审批），管理员审批为 `1` 后才能登录，拒绝或禁用为 `0`。管理员禁用账号时，该用户已签发的 token 会立即从内存会话中移除。
-- 密码使用 `PBKDF2-SHA256` 哈希（格式 `pbkdf2-sha256$iterations$salt$hash`）。
+- 密码使用 `PBKDF2-SHA256` 哈希（格式 `pbkdf2-sha256$iterations$salt$hash`）。用户可通过 `PUT /api/auth/password` 修改自己的密码，修改后保留当前 token、吊销其他会话；管理员可通过 `POST /api/admin/users/{userId}/reset-password` 重置任意其他用户密码，目标用户全部会话立即失效。
 - 数据源密码使用 AES-256-GCM 加密，格式 `enc:v1:<base64>`；更换 `agent.security.secret` 后需要重新录入数据源密码。
 - token 当前保存在进程内存中并按 TTL 清理，**服务重启后需要重新登录**；历史会话不受影响。生产多实例部署建议替换为 Redis 等共享存储。
 - 启动初始化是幂等的：账号已存在时跳过；全局演示数据源已存在时复用，管理员未授权时会补建授权关系。
@@ -444,7 +506,7 @@ agent:
 
 ### 元数据库、数据源与用户授权
 
-元数据保存在 MySQL 的 `rinbidb` 库，表结构由 `db/rinbidb-schema.sql` 维护（启动时幂等执行）：
+元数据保存在 PostgreSQL 的 `rinbidb` 库，表结构由 `db/rinbidb-schema.sql` 与 `db/quartz-schema.sql` 维护（启动时幂等执行）：
 
 | 表 | 用途 |
 | --- | --- |
@@ -459,8 +521,13 @@ agent:
 | `report_template` | 智能报表导入模板：文件名、服务器存储名、结构摘要、最近一次取数计划与归属；一个会话仅一条 |
 | `report_file` | 智能报表生成文件的元信息与归属（含来源 `template_id`、实际数据源 `database_key`、导出模型 `model_name` 与本轮 `plan_json`）；文件本体保存在 `agent.report.storage-dir` |
 | `report_bookmark` | 报表收藏：收藏名称（模板名称_模型名称报表导出）、导出模型 `model_name`、摘要、模板快照、实际数据源、带占位符的 `plan_json`、来源文件/会话、运行次数与最近生成时间 |
+| `report_schedule` | 报表定时任务：名称、Quartz Cron/时区、状态、模板快照、数据源、导出模型、无参数 `plan_json`、来源文件、运行次数与最近状态/错误 |
+| `report_schedule_record` | 定时任务执行历史：触发方式、状态、生成文件、行数、耗时、说明与时间 |
+| `QRTZ_*` | Quartz JDBC JobStore 表（任务、触发器、日历、锁等），由 `db/quartz-schema.sql` 创建 |
 
-> 升级提示：`db/rinbidb-schema.sql` 会在启动时幂等建表，并对旧库执行幂等 `ALTER TABLE` 补列（如 `chat_conversation.feature_type` / `input_chars` / `context_summary`、`report_file.database_key` / `model_name` / `plan_json`、`report_bookmark.model_name`、`llm_model` 的连接池字段与 `context_window_chars`），并自动创建 `report_bookmark`。如果数据库账号没有 `ALTER` 权限，可手工执行对应的 `ALTER TABLE ... ADD COLUMN` 后再启动；已有配置不会丢失。早期缺少 `llm_model.top_p` 的库可手工执行 `ALTER TABLE llm_model ADD COLUMN top_p DOUBLE NULL AFTER temperature;`。
+> 会话 ID 由 PostgreSQL 序列 `conversation_id_seq` 生成，格式为 `conv-<yyyyMMdd>-<序号>` / `rep-<yyyyMMdd>-<序号>`，系统不再使用 UUID 或前端随机字符串。
+>
+> 升级提示：v2.2 起元数据库切换为 PostgreSQL，`db/rinbidb-schema.sql` 会在启动时幂等建表。历史数据不提供自动迁移脚本，请登录管理控制台重新填写数据源、模型与规则配置；Quartz 任务会在启动时根据 `report_schedule` 自动恢复注册。
 
 `data_source` 关键字段：
 
@@ -479,7 +546,6 @@ agent:
 - 访问已存在但未授权的数据源 key 返回 `403`，不存在的 key 返回 `400`。
 - `read_only` 是连接层的尽力而为设置，**真正安全边界仍是 `SqlGuard`**；生产库请使用独立只读账号。
 - 管理员先通过 `/api/admin/datasources` 创建连接配置，再通过 `/api/admin/datasources/{id}/users` 勾选授权用户；密码字段只写不读，查询接口只返回 `passwordConfigured` 标记。
-- 旧版 `user_data_source` 表若包含 `db_key` 连接字段，启动脚本会自动迁移为 `data_source` + 授权中间表，并按 `db_key` 复用重复配置。
 - 模型配置保存在 `llm_model`，用户选择的模型记录在 `sys_user.llm_model_id`；两者之间不使用外键，删除模型时由业务代码把引用该模型的用户偏好置空，避免删除模型与删除用户互相阻塞。
 
 ## 统计规则（业务口径）
@@ -570,14 +636,14 @@ agent:
 
 ```json
 {
-  "conversationId": "rep-1a2b3c4d5e6f",
+  "conversationId": "rep-20261209-0012",
   "status": "SUCCESS",
   "answer": "### 报表已生成 ...",
   "table": null,
   "charts": [],
   "template": {
     "templateId": 12,
-    "conversationId": "rep-1a2b3c4d5e6f",
+    "conversationId": "rep-20261209-0012",
     "templateName": "月度销售报表.xlsx",
     "downloadUrl": "/api/report/templates/12",
     "fileSize": 15360,
@@ -627,6 +693,7 @@ agent:
 | `POST` | `/register` | 自助注册申请，账号状态为待审批，不返回 token |
 | `POST` | `/login` | 用户名密码登录，返回 `token`、`expiresAt` 与用户信息 |
 | `GET` | `/me` | 当前登录用户 |
+| `PUT` | `/password` | 当前用户修改密码，body 为 `{"oldPassword":"...","newPassword":"..."}`；保留当前 token，其他会话失效，返回 `204` |
 | `POST` | `/logout` | 销毁当前 token，返回 `204` |
 
 **问答**（`/api/agent`）
@@ -651,6 +718,7 @@ agent:
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| `POST` | `/next-id?feature=DATA_QA` | 从 PostgreSQL 序列 `conversation_id_seq` 获取下一个会话 ID；`feature` 取 `DATA_QA`（返回 `conv-<yyyyMMdd>-<序号>`）或 `REPORT`（返回 `rep-<yyyyMMdd>-<序号>`）。前端首次发送/上传前调用 |
 | `POST` | `/rollover` | 上下文接近模型上限时创建同类型新会话：提取上一会话摘要、复用数据源与统计规则；报表会话复制同一 Excel 模板。请求：`conversationId`、`featureType`、`database`、`ruleIds`；返回新 `conversationId`、`summary`、`template`、`inputChars` / `inputLimit` / `warnRatio` |
 
 **智能报表**（`/api/report`）
@@ -660,10 +728,10 @@ agent:
 | `POST` | `/templates` | `multipart/form-data`：`file`（必填，`.xlsx` / `.xls`，≤10MB）、`conversationId`（可选）；模板落盘保存并创建报表会话，返回 `templateId`、`templateName`、`downloadUrl`、`sheetSummary` 等；同一 `conversationId` 重复导入返回 `400` |
 | `GET` | `/templates` | 当前用户导入过的模板列表，便于重新下载 |
 | `GET` | `/templates/{templateId}` | 下载模板；仅模板所属用户可访问，非本人或文件缺失返回 `404` |
-| `POST` | `/chat` | JSON：`conversationId`（必填）、`templateId`（可选）、`question`、`database`、`ruleIds`；按本轮需求生成或调整报表，返回 `ChatResponse`（含 `report`、`template`、`promptChars`、`inputChars` 等）；累计输入超限返回 `400 / INPUT_LIMIT` |
+| `POST` | `/chat` | JSON：`conversationId`（必填）、`templateId`（可选）、`question`、`database`、`ruleIds`、`paramsEnabled`；`paramsEnabled=false` 时要求模型生成不带 `?` 占位符的 SQL，生成的报表可创建定时任务；返回 `ChatResponse`（含 `report`、`template`、`promptChars`、`inputChars` 等）；累计输入超限返回 `400 / INPUT_LIMIT` |
 | `POST` | `/generate` | 兼容旧前端的一次性接口：等价于先 `POST /templates` 再 `POST /chat`，模板同样会保存并创建报表会话 |
 | `GET` | `/files/{fileId}` | 下载报表文件；仅文件所属用户可访问，非本人或文件缺失返回 `404` |
-| `POST` | `/bookmarks` | 收藏报表：JSON `{"fileId":128}`；后端按「模板名称_模型名称报表导出」生成收藏名称，并保存导出模型、摘要、模板快照、实际数据源与本轮计划，返回收藏详情（含 `params`） |
+| `POST` | `/bookmarks` | 收藏报表：JSON `{"fileId":128,"title":"可选自定义名称"}`；`title` 留空时按「模板名称_模型名称报表导出」生成。同一用户下收藏名称必须唯一，重复返回 `400` 与「该收藏已存在」。保存导出模型、摘要、模板快照、实际数据源与本轮计划，返回收藏详情（含 `params`） |
 | `GET` | `/bookmarks?page=1&size=10&title=&template=&database=&startDate=&endDate=` | 当前用户的收藏分页列表，返回 `{ items, total, page, size }`；支持收藏名称、模板名称、数据源 key 与收藏日期范围过滤，日期格式 `yyyy-MM-dd`（结束日期包含当天），`size` 最大 100 |
 | `GET` | `/bookmarks/{bookmarkId}` | 收藏详情（模板、数据源、参数、计划等） |
 | `DELETE` | `/bookmarks/{bookmarkId}` | 删除收藏及模板快照，返回 `204` |
@@ -671,6 +739,24 @@ agent:
 | `GET` | `/bookmarks/{bookmarkId}/template` | 下载收藏时保存的模板快照；仅收藏所属用户可访问 |
 
 模板与报表下载接口同样需要 token，因此前端不会直接使用 `<a href>`，而是携带认证头获取 Blob 后再触发浏览器保存；`Content-Disposition` 使用 UTF-8 文件名。收藏接口同样按 `user_id` 隔离，重新生成时会再次校验数据源授权与 `?` 占位符数量。
+
+**报表定时任务**（`/api/report/schedules`）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/` | 创建定时任务：JSON `{"fileId":128,"cronExpression":"0 0 2 * * ?","zoneId":"Asia/Shanghai","title":"可选自定义名称"}`；报表必须无输入参数；同一用户下任务名称必须唯一，重复返回 `400` 与「该任务已存在」；校验 Cron、最小间隔（默认 5 分钟）与每用户数量上限（默认 20），成功后注册 Quartz 任务 |
+| `GET` | `/?page=1&size=10&keyword=&status=` | 分页列表；普通用户仅返回自己的任务，管理员返回全部用户任务；`status` 取 `ACTIVE` / `PAUSED` |
+| `GET` | `/{scheduleId}` | 任务详情，含下次执行时间 `nextRunAt` |
+| `GET` | `/{scheduleId}/records?page=1&size=10` | 执行历史分页，返回生成文件、状态、行数、耗时与失败信息 |
+| `PUT` | `/{scheduleId}/cron` | 修改执行时间：JSON `{"cronExpression":"0 0 3 * * ?","zoneId":"Asia/Shanghai"}`；重新校验并重新注册 Quartz 触发器 |
+| `POST` | `/{scheduleId}/pause` | 停止任务（暂停 Quartz 触发器，保留任务与历史） |
+| `POST` | `/{scheduleId}/resume` | 恢复任务 |
+| `POST` | `/{scheduleId}/run` | 立即生成一次并同步返回本次执行记录，前端可直接下载生成文件 |
+| `DELETE` | `/{scheduleId}` | 删除任务、Quartz 任务、执行历史与模板快照，返回 `204` |
+| `GET` | `/{scheduleId}/template` | 下载任务保存的模板快照 |
+| `GET` | `/{scheduleId}/records/{recordId}/file` | 下载某次执行生成的报表文件；任务所属用户或管理员可访问 |
+
+定时任务创建时会复制模板快照并保存完整取数计划；执行时只做只读 SQL 与 POI 回填，**不调用模型**。Cron 使用 Quartz 6/7 位格式（秒 分 时 日 月 周 [年]），后端会比较前两次触发间隔，默认拒绝小于 5 分钟的高频任务。
 
 
 **模型**（`/api/models`）
@@ -690,6 +776,7 @@ agent:
 | `GET` | `/users?page=1&size=10&keyword=&status=all` | 用户分页，待审批优先；支持关键字与状态筛选 |
 | `POST` | `/users/{userId}/approve` | 审批通过或重新启用账号，返回更新后的用户 |
 | `POST` | `/users/{userId}/disable` | 禁用账号；对待审批账号等价于拒绝申请；不能禁用当前管理员自己 |
+| `POST` | `/users/{userId}/reset-password` | 重置指定用户密码，body 为 `{"newPassword":"..."}`；目标用户全部会话立即失效；当前管理员请使用个人中心修改自己的密码 |
 | `GET` | `/datasources?page=1&size=10&keyword=&enabled=all` | 全局数据源分页，含授权用户数量 |
 | `POST` | `/datasources` | 新增全局数据源 |
 | `PUT` | `/datasources/{dataSourceId}` | 修改数据源；`password` 留空表示保留原密码 |
@@ -753,4 +840,9 @@ agent:
 
 
 
+
+
+## 许可证
+
+本项目基于 [Apache License 2.0](LICENSE) 开源，版权与第三方组件声明见 [NOTICE](NOTICE)。
 

@@ -9,6 +9,7 @@ import org.rin.config.AgentProperties;
 import org.rin.db.*;
 import org.rin.exception.BadRequestException;
 import org.rin.exception.ChatCancelledException;
+import org.rin.history.ConversationIdService;
 import org.rin.history.HistoryService;
 import org.rin.history.HistoryService.HistoryExchange;
 import org.rin.model.ModelConfigService;
@@ -63,6 +64,9 @@ public class AgentService {
     private ConversationMemory conversationMemory;
 
     @Autowired
+    private ConversationIdService conversationIdService;
+
+    @Autowired
     private DatabaseRegistry databaseRegistry;
 
     @Autowired
@@ -111,7 +115,8 @@ public class AgentService {
 
         String conversationId = normalize(request.getConversationId());
         if (conversationId == null) {
-            conversationId = conversationMemory.createConversationId();
+            // 会话 ID 统一由数据库序列生成，避免 UUID/前端随机数。
+            conversationId = conversationIdService.nextDataQaId();
         } else if (!CONVERSATION_ID_PATTERN.matcher(conversationId).matches()) {
             throw new BadRequestException("conversationId 只能包含字母、数字、下划线和短横线，长度 1-64");
         }

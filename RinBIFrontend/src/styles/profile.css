@@ -1,0 +1,113 @@
+/* ---------------- 个人中心 ---------------- */
+.profile-summary {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+
+.profile-avatar {
+  display: grid;
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  border-radius: 14px;
+  color: #06182f;
+  background: linear-gradient(135deg, #a9e9ff 0%, #60c6ff 45%, #7cf0d2 100%);
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.profile-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.profile-name {
+  overflow: hidden;
+  color: var(--ink-strong);
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-handle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
+.profile-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-section-title {
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.profile-section-hint {
+  color: var(--ink-faint);
+  font-size: 10.5px;
+}
+
+.profile-hint {
+  margin: 9px 0 12px;
+  color: var(--ink-faint);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.profile-form {
+  padding-right: 8px;
+}
+
+.profile-form .el-form-item {
+  margin-bottom: 16px;
+}
+
+/* 管理员用户管理中的重置密码弹框 */
+.admin-reset-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: 11.5px;
+}
+
+.admin-reset-target strong {
+  color: var(--ink-strong);
+}
+
+.admin-reset-hint {
+  margin: -2px 0 14px;
+  color: var(--ink-faint);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+@media (max-width: 640px) {
+  .profile-form {
+    padding-right: 0;
+  }
+}

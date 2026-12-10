@@ -25,7 +25,7 @@ public interface LlmModelConfigMapper extends BaseMapper<LlmModelConfig> {
     /**
      * 可选模型列表：只返回启用中的模型。
      */
-    @Select("SELECT * FROM llm_model WHERE enabled = 1 ORDER BY default_model DESC, id ASC")
+    @Select("SELECT * FROM llm_model WHERE enabled = TRUE ORDER BY default_model DESC, id ASC")
     List<LlmModelConfig> selectEnabledOrdered();
 
     @Select("SELECT * FROM llm_model WHERE model_key = #{modelKey} LIMIT 1")
@@ -34,7 +34,7 @@ public interface LlmModelConfigMapper extends BaseMapper<LlmModelConfig> {
     /**
      * 全局默认模型；没有显式默认时返回第一个启用中的模型。
      */
-    @Select("SELECT * FROM llm_model WHERE enabled = 1 "
+    @Select("SELECT * FROM llm_model WHERE enabled = TRUE "
             + "ORDER BY default_model DESC, id ASC LIMIT 1")
     LlmModelConfig selectPreferredEnabled();
 }

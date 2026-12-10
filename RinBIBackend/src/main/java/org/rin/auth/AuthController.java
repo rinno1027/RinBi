@@ -1,6 +1,7 @@
 package org.rin.auth;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.rin.auth.dto.ChangePasswordRequest;
 import org.rin.auth.dto.LoginRequest;
 import org.rin.auth.dto.LoginResponse;
 import org.rin.auth.dto.RegisterRequest;
@@ -12,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -62,6 +64,22 @@ public class AuthController {
     @GetMapping("/me")
     public UserInfo me(@RequestAttribute(AuthService.AUTH_USER_ATTRIBUTE) AuthUser user) {
         return UserInfo.from(user);
+    }
+
+    /**
+     * 当前登录用户修改密码；成功后保留当前 token，其他设备会话失效。
+     */
+    @PutMapping("/password")
+    public ResponseEntity<Void> changePassword(
+            @RequestAttribute(AuthService.AUTH_USER_ATTRIBUTE) AuthUser user,
+            @RequestBody(required = false) ChangePasswordRequest request,
+            HttpServletRequest servletRequest) {
+        if (request == null) {
+            throw new BadRequestException("修改密码请求体不能为空");
+        }
+        authService.changePassword(user.id(), request.getOldPassword(), request.getNewPassword(),
+                AuthService.resolveToken(servletRequest));
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/logout")

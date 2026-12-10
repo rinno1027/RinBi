@@ -90,13 +90,7 @@ public class AuthService {
         if (!USERNAME_PATTERN.matcher(normalizedUsername).matches()) {
             throw new BadRequestException("用户名需为 3-32 位字母、数字或下划线");
         }
-        if (!StringUtils.hasText(password)) {
-            throw new BadRequestException("密码不能为空");
-        }
-        if (password.length() < MIN_PASSWORD_LENGTH
-                || password.length() > MAX_PASSWORD_LENGTH) {
-            throw new BadRequestException("密码长度需为 8-64 位");
-        }
+        validatePassword(password);
         String normalizedDisplayName = StringUtils.hasText(displayName)
                 ? displayName.trim() : normalizedUsername;
         if (normalizedDisplayName.length() > 64) {
@@ -122,6 +116,58 @@ public class AuthService {
         }
         log.info("收到新用户注册申请: username={}", normalizedUsername);
         return user;
+    }
+
+    /**
+     * 当前登录用户修改密码。
+     *
+     * <p>先校验原密码，再按统一策略校验新密码；更新成功后只保留当前 token，
+     * 该用户在其他设备上的会话会立即失效。</p>
+     *
+     * @throws BadRequestException   原密码错误或新密码不符合策略
+     * @throws UnauthorizedException 当前用户已不存在
+     */
+    public void changePassword(Long userId, String oldPassword, String newPassword,
+                               String currentToken) {
+        SysUser user = userId == null ? null : userMapper.selectById(userId);
+        if (user == null) {
+            throw new UnauthorizedException("登录用户不存在，请重新登录");
+        }
+        if (!StringUtils.hasText(oldPassword)) {
+            throw new BadRequestException("原密码不能为空");
+        }
+        if (!passwordHasher.matches(oldPassword, user.getPasswordHash())) {
+            throw new BadRequestException("原密码不正确");
+        }
+        validatePassword(newPassword);
+        if (passwordHasher.matches(newPassword, user.getPasswordHash())) {
+            throw new BadRequestException("新密码不能与原密码相同");
+        }
+        user.setPasswordHash(hashPassword(newPassword));
+        user.setUpdatedAt(LocalDateTime.now());
+        userMapper.updateById(user);
+        revokeUserSessionsExcept(userId, currentToken);
+        log.info("用户修改密码成功: userId={}, username={}", userId, user.getUsername());
+    }
+
+    /**
+     * 统一密码策略：非空且长度为 8-64 位。
+     */
+    public void validatePassword(String password) {
+        if (!StringUtils.hasText(password)) {
+            throw new BadRequestException("密码不能为空");
+        }
+        if (password.length() < MIN_PASSWORD_LENGTH
+                || password.length() > MAX_PASSWORD_LENGTH) {
+            throw new BadRequestException("密码长度需为 8-64 位");
+        }
+    }
+
+    /**
+     * 生成 PBKDF2 密码摘要，供管理员重置密码等场景复用。
+     */
+    public String hashPassword(String rawPassword) {
+        return passwordHasher.hash(rawPassword);
     }
 
     /**
@@ -183,18 +229,30 @@ public class AuthService {
      * 管理员禁用账号后，立即吊销该用户所有在线 token。
      */
     public int revokeUserSessions(Long userId) {
+        return revokeUserSessionsExcept(userId, null);
+    }
+
+    /**
+     * 吊销用户在线 token，可选保留当前正在使用的 token。
+     *
+     * <p>用户自行修改密码时保留当前会话，避免刚改完密码就被强制退出；
+     * 管理员重置密码时传入 {@code null}，使目标用户全部会话立即失效。</p>
+     */
+    public int revokeUserSessionsExcept(Long userId, String keepToken) {
         if (userId == null) {
             return 0;
         }
         int removed = 0;
         for (Map.Entry<String, Session> entry : sessions.entrySet()) {
-            if (Objects.equals(entry.getValue().user.id(), userId)
+            if (!Objects.equals(entry.getKey(), keepToken)
+                    && Objects.equals(entry.getValue().user.id(), userId)
                     && sessions.remove(entry.getKey(), entry.getValue())) {
                 removed++;
             }
         }
         if (removed > 0) {
-            log.info("已吊销用户在线会话: userId={}, count={}", userId, removed);
+            log.info("已吊销用户在线会话: userId={}, count={}, keepCurrent={}",
+                    userId, removed, StringUtils.hasText(keepToken));
         }
         return removed;
     }

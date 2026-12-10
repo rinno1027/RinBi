@@ -33,6 +33,17 @@ export function fetchCurrentUser() {
   return request('/api/auth/me', { timeout: 10000 })
 }
 
+/**
+ * 当前用户修改密码；成功后当前 token 仍有效，其他设备的会话会被后端吊销。
+ */
+export function changePassword(oldPassword, newPassword) {
+  return request('/api/auth/password', {
+    method: 'PUT',
+    body: { oldPassword, newPassword },
+    timeout: 15000
+  })
+}
+
 /** 退出登录：先通知后端销毁 token，本地 token 由调用方清理。 */
 export function logout() {
   return request('/api/auth/logout', { method: 'POST', timeout: 10000 })

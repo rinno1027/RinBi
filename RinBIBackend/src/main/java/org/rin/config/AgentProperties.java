@@ -24,6 +24,7 @@ public class AgentProperties {
     private Security security = new Security();
     private Bootstrap bootstrap = new Bootstrap();
     private Report report = new Report();
+    private Schedule schedule = new Schedule();
     private Context context = new Context();
 
     @Data
@@ -234,5 +235,41 @@ public class AgentProperties {
          * 生成报表时最多带上的历史问答轮数，避免多轮调整时上下文无限增长。
          */
         private Integer historyExchanges = 4;
+    }
+
+    /**
+     * 报表定时任务配置，对应 agent.schedule.*。
+     */
+    @Data
+    public static class Schedule {
+        /**
+         * 每个用户可创建的定时任务数量上限，默认 20。
+         */
+        private Integer maxPerUser = 20;
+        /**
+         * 最小执行间隔（分钟），用于屏蔽每秒、每分钟等高频任务，默认 5 分钟。
+         */
+        private Integer minIntervalMinutes = 5;
+        /**
+         * 默认时区，例如 Asia/Shanghai。
+         */
+        private String zone = "Asia/Shanghai";
+        /**
+         * 报表导出执行线程池：Quartz 只负责触发，实际导出在专用线程池中执行。
+         */
+        private ScheduleExecutor executor = new ScheduleExecutor();
+    }
+
+    /**
+     * 定时任务执行线程池配置，对应 agent.schedule.executor.*。
+     */
+    @Data
+    public static class ScheduleExecutor {
+        private Integer corePoolSize = 8;
+        private Integer maxPoolSize = 16;
+        private Integer queueCapacity = 100;
+        private Integer keepAliveSeconds = 60;
+        private String threadNamePrefix = "report-schedule-";
+        private Integer awaitTerminationSeconds = 60;
     }
 }

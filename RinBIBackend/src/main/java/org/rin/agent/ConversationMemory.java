@@ -48,10 +48,6 @@ public class ConversationMemory {
         sessions.clear();
     }
 
-    public String createConversationId() {
-        return UUID.randomUUID().toString();
-    }
-
     /**
      * 记忆按用户隔离，避免不同用户使用同一 conversationId 时读到彼此上下文。
      */

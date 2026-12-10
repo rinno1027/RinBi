@@ -16,20 +16,20 @@ public interface DataSourceConfigMapper extends BaseMapper<DataSourceConfig> {
 
     @Select("SELECT d.* FROM data_source d "
             + "JOIN user_data_source uds ON uds.data_source_id = d.id "
-            + "WHERE uds.user_id = #{userId} AND d.enabled = 1 ORDER BY d.id")
+            + "WHERE uds.user_id = #{userId} AND d.enabled = TRUE ORDER BY d.id")
     List<DataSourceConfig> selectEnabledByUser(@Param("userId") Long userId);
 
     @Select("SELECT d.* FROM data_source d "
             + "JOIN user_data_source uds ON uds.data_source_id = d.id "
             + "WHERE uds.user_id = #{userId} AND d.db_key = #{dbKey} "
-            + "AND d.enabled = 1 LIMIT 1")
+            + "AND d.enabled = TRUE LIMIT 1")
     DataSourceConfig selectOwnedByUser(@Param("userId") Long userId,
                                        @Param("dbKey") String dbKey);
 
     /**
      * 判断某个 key 是否存在于全局数据源中，用于区分「不存在」与「无权限」。
      */
-    @Select("SELECT COUNT(*) FROM data_source WHERE db_key = #{dbKey} AND enabled = 1")
+    @Select("SELECT COUNT(*) FROM data_source WHERE db_key = #{dbKey} AND enabled = TRUE")
     int countEnabledByKey(@Param("dbKey") String dbKey);
 
     @Select("SELECT * FROM data_source WHERE db_key = #{dbKey} LIMIT 1")

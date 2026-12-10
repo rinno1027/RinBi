@@ -12,4 +12,10 @@ public class ReportBookmarkRequest {
      * 要收藏的报表文件 report_file.id，必填。
      */
     private Long fileId;
+
+    /**
+     * 收藏名称；留空时按“模板名称_模型名称报表导出”自动生成。
+     * 同一用户下的收藏名称必须唯一。
+     */
+    private String title;
 }

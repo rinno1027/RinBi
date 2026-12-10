@@ -1,12 +1,22 @@
 # RinBI Frontend
 
-**v2.1.1** · Web client for data Q&A, parameterized intelligent reports, and report bookmarks
+**v2.2** · Web client for data Q&A, parameterized intelligent reports, report bookmarks, and Quartz scheduled report exports
 
 [Chinese](./README.md) | **English**
 
 RinBI Frontend is the web client for the RinBI natural-language data assistant. After signing in, users can switch between two features in the header: **Data Q&A** asks questions in natural language and receives a streamed explanation plus a structured result table, optional SQL tracing, and optional ECharts visualizations; **Intelligent report** uploads an Excel template (persisted on the server and downloadable again), generates an Excel report from a natural-language requirement, and keeps refining that same report conversation — every turn produces a new `.xlsx` file. Generated reports can be bookmarked and re-exported from the dedicated **Report bookmarks** page with new parameter values, without calling the model. The two features have independent conversation IDs, history lists, and messages. The backend owns authentication, SQL safety checks, query execution, conversation persistence, data-source authorization, and statistical rules.
 
 This document describes the frontend only. Backend setup and API details are in [RinBIBackend/README.en.md](../RinBIBackend/README.en.md).
+
+## v2.2 highlights
+
+- **Query-parameter switch**: the report template panel exposes **Enable query parameters**. When enabled, the model may extract filters (year, month, etc.) into `?` parameters; when disabled, the model generates SQL without parameters so the report can be scheduled. The switch value is persisted in `localStorage`.
+- **Scheduled report entry**: report cards show a **Schedule** button next to **Bookmark**. Users pick a frequency preset (daily / weekly / monthly / yearly) or enter a Quartz Cron expression, confirm, and the app creates the task and navigates to the new **Scheduled tasks** page. Reports with input parameters do not expose this entry.
+- **Dedicated scheduled-task page**: a new header entry lists tasks with pagination and shows title, template, data source, Cron, status, next run, and last run on a single row; administrators also see the owner.
+- **Task operations**: run now (generate and auto-download), view paginated history and download historical files, edit execution time, pause/resume, and delete.
+- **Visual Cron builder**: `QuartzCron` supports interval, daily, weekly, monthly, yearly, and custom modes; users pick frequency/time and the Quartz expression is generated automatically, with no Cron knowledge required.
+- **Editable unique names**: bookmark names can be edited before saving, and schedule names can be edited at creation. The backend enforces per-user uniqueness and returns `该收藏已存在` / `该任务已存在` on duplicates.
+- **Profile and password management**: clicking the header user chip opens the profile dialog. Users can review their account and change their password; the current session stays valid while the backend revokes other sessions. Administrators can reset any other user's password from User Management.
 
 ## v2.1.1 highlights
 
@@ -24,6 +34,7 @@ This document describes the frontend only. Backend setup and API details are in 
 
 ## Table of contents
 
+- [v2.2 highlights](#v22-highlights)
 - [v2.1.1 highlights](#v211-highlights)
 - [v2.1 highlights](#v21-highlights)
 - [Features](#features)
@@ -145,14 +156,15 @@ src/
 │  ├─ auth.js                 # Registration request, login, current user and logout
 │  ├─ admin.js                # User pagination/approval and data-source CRUD/access APIs
 │  ├─ models.js               # Selectable models, current-user preference and admin model CRUD
-│  ├─ history.js              # Conversation list (filtered by DATA_QA / REPORT), detail and deletion
+│  ├─ history.js              # Conversation ID allocation, list (filtered by DATA_QA / REPORT), detail and deletion
 │  ├─ rules.js                # Rule pagination, detail, options and CRUD
 │  ├─ report.js               # Template upload/download, report turns, report download, bookmarks and parameterized re-generation
 │  └─ agent.js                # Health, data sources, SSE chat and conversation clearing
 ├─ components/
 │  ├─ LoginView.vue           # Login/registration form and validation
+│  ├─ ProfilePanel.vue        # Profile dialog: account info and password change
 │  ├─ AdminConsole.vue        # Admin console shell with users / data sources / models / rules tabs
-│  ├─ AdminPanel.vue          # Admin user pagination, approval and enable/disable controls
+│  ├─ AdminPanel.vue          # Admin user pagination, approval, enable/disable and password reset
 │  ├─ DataSourcePanel.vue     # Admin data-source CRUD and per-user authorization dialog
 │  ├─ ModelPanel.vue          # Admin model list, CRUD and protocol/sampling-parameter editor
 │  ├─ RulePanel.vue           # Rule list, filters, editor and input-field maintenance
@@ -164,7 +176,7 @@ src/
 ├─ styles/                    # Base, chat, authentication, admin, rule, template-panel and responsive styles
 └─ utils/
    ├─ session.js              # localStorage token, authorization headers and 401 event
-   ├─ format.js               # Date, elapsed-time, feature type, conversation ID and cell formatting
+   ├─ format.js               # Date, elapsed-time, feature type and cell formatting
    ├─ markdown.js             # Markdown rendering, HTML sanitizing and chart-block removal
    └─ pdf.js                  # On-demand PDF export of the answer and charts
 ```
@@ -180,6 +192,7 @@ The app is a single-page application without a client-side router. `App.vue` swi
 5. JSON requests use `src/api/http.js#request`, which attaches `Authorization: Bearer <token>` automatically. SSE requests in `src/api/agent.js` attach the same header.
 6. Any `401` response clears the token, emits the `rinbi:unauthorized` event, resets application state, and returns the user to the sign-in page. A `403` is reported on the current page without clearing the session.
 7. Logout calls `POST /api/auth/logout`; the local token is cleared even if the backend request fails.
+8. Clicking the header user chip opens `ProfilePanel`. The profile dialog calls `PUT /api/auth/password`; the current token stays valid while the backend revokes the user's other sessions. After an administrator resets a password, the target user must sign in again.
 
 Tokens are opaque strings. The frontend never parses or extends them. Backend restarts invalidate in-memory tokens, and administrator account disabling revokes active sessions. In both cases the next request receives `401` and the UI returns to the sign-in page.
 
@@ -228,7 +241,7 @@ After sign-in, `App.vue` loads `GET /api/models` and marks the effective model i
 
 ## Chat and streaming
 
-The chat request is `POST /api/agent/chat` with an optional `conversationId`, an optional `database`, and optional `ruleIds`:
+Before the first send/upload the frontend calls `POST /api/conversations/next-id?feature=DATA_QA|REPORT` to allocate `conv-<yyyyMMdd>-<n>` / `rep-<yyyyMMdd>-<n>` from the PostgreSQL sequence `conversation_id_seq`. The chat request is `POST /api/agent/chat` with an optional `conversationId` (the backend also allocates from the sequence when omitted), an optional `database`, and optional `ruleIds`:
 
 ```json
 {
@@ -436,3 +449,7 @@ Then perform a browser smoke test with a running backend:
 - [Chinese frontend README](./README.md)
 - [English backend README](../RinBIBackend/README.en.md)
 - [Project README (Chinese)](../README.md)
+
+## License
+
+Licensed under the [Apache License 2.0](../LICENSE). See [NOTICE](../NOTICE) for copyright and third-party component information.

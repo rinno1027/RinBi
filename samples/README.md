@@ -7,9 +7,14 @@
 → 后端校验并用 PreparedStatement 绑定执行 → POI 回填 → 下载报表
 → 在同一会话继续描述调整要求 → 每轮输出新的 Excel 文件
 → 收藏结果 → 修改参数直接重新导出（不调用模型）
+→ 关闭「启用查询参数」生成无参 SQL → 创建 Quartz 定时任务 → 到点自动导出（不调用模型）
 ```
 
-上传后的模板会保存在服务器的 `agent.report.storage-dir/templates` 目录，可在侧栏「报表模板」或「我导入过的模板」中重新下载；一个会话只支持一个模板，需要更换时请新建报表会话。收藏报表时会把模板快照保存到 `agent.report.storage-dir/bookmarks`，在右上角「报表收藏」中可修改参数并重新生成，v2.1.1 起支持。
+上传后的模板会保存在服务器的 `agent.report.storage-dir/templates` 目录，可在侧栏「报表模板」或「我导入过的模板」中重新下载；一个会话只支持一个模板，需要更换时请新建报表会话。收藏报表时会把模板快照保存到 `agent.report.storage-dir/bookmarks`，在右上角「报表收藏」中可修改参数并重新生成，v2.1.1 起支持。v2.2 起可在模板面板关闭「启用查询参数」，生成不带参数的取数计划，并在报表结果旁点击「定时任务」创建 Quartz 任务；任务模板快照保存在 `agent.report.storage-dir/schedules`。
+
+## 许可证
+
+本项目基于 [Apache License 2.0](../LICENSE) 开源，版权与第三方组件声明见 [NOTICE](../NOTICE)。
 
 | 模板 | 工作表数 | 表格数 | 适用场景 |
 | --- | --- | --- | --- |

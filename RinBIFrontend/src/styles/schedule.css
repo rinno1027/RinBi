@@ -1,0 +1,225 @@
+/* ---------------- 报表定时任务 ---------------- */
+
+/* 智能报表模板面板中的查询参数开关 */
+.template-param-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid #e4eaf4;
+  border-radius: 10px;
+  background: #f8fbff;
+}
+
+.template-param-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.template-param-title {
+  color: #35507a;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.template-param-hint {
+  color: #8b9ab0;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* 报表卡片中的定时任务按钮 */
+.report-schedule {
+  flex: none;
+  padding: 6px 13px;
+  border: 1px solid #c9d7f6;
+  border-radius: 8px;
+  background: #fff;
+  color: #4b63c8;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.report-schedule:hover:not(:disabled) {
+  border-color: #9fb4ee;
+  background: #f2f5ff;
+}
+
+/* 定时任务独立页面 */
+.schedule-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.schedule-title {
+  flex: none;
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.schedule-filter-left {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.schedule-filter-input {
+  width: 230px;
+}
+
+.schedule-filter-status {
+  width: 130px;
+}
+
+.schedule-table .el-table__cell {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.schedule-table .cell {
+  white-space: nowrap;
+}
+
+.schedule-last-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.schedule-name,
+.schedule-template,
+.schedule-owner {
+  overflow: hidden;
+  color: #233b63;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-muted {
+  color: #8b9ab0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.schedule-cron {
+  padding: 1px 6px;
+  border: 1px solid #dbe6f5;
+  border-radius: 6px;
+  background: #f8fbff;
+  color: #35507a;
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.schedule-file {
+  overflow: hidden;
+  color: #233b63;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-dialog-meta {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid #e4eaf4;
+  border-radius: 10px;
+  background: #f8fafd;
+}
+
+.schedule-dialog-title {
+  margin-bottom: 3px;
+  color: #233b63;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.schedule-create-meta {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid #e4eaf4;
+  border-radius: 10px;
+  background: #f8fafd;
+}
+
+.schedule-create-title {
+  overflow: hidden;
+  margin-bottom: 3px;
+  color: #233b63;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-create-hint {
+  color: #8b9ab0;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.schedule-create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.schedule-create-label {
+  color: #35507a;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+@media (max-width: 900px) {
+  .schedule-page .admin-toolbar {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .schedule-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .schedule-heading .admin-toolbar-hint {
+    white-space: normal;
+  }
+
+  .schedule-filter-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .schedule-filter-left {
+    width: 100%;
+  }
+
+  .schedule-filter-input,
+  .schedule-filter-status {
+    width: 100%;
+  }
+
+  .schedule-records-dialog,
+  .schedule-edit-dialog,
+  .schedule-create-dialog {
+    width: 92% !important;
+  }
+
+  .template-param-toggle {
+    align-items: flex-start;
+  }
+}

@@ -2,7 +2,8 @@ export const STORAGE_KEYS = {
   conversationId: 'rinbi.conversationId',
   reportConversationId: 'rinbi.reportConversationId',
   feature: 'rinbi.feature',
-  database: 'rinbi.database'
+  database: 'rinbi.database',
+  reportParamsEnabled: 'rinbi.reportParamsEnabled'
 }
 
 /**
@@ -23,17 +24,6 @@ const STATUS_META = {
 
 export function statusMeta(status) {
   return STATUS_META[status] || { label: status || '未知状态', type: 'info' }
-}
-
-/**
- * 生成符合后端 [A-Za-z0-9_-]{1,64} 约束的会话 id。
- * 不使用 crypto.randomUUID，以兼容非 HTTPS 的内网访问环境。
- *
- * @param {string} [prefix] 会话前缀：数据问答用 web，智能报表用 rep
- */
-export function createConversationId(prefix = 'web') {
-  const random = Math.random().toString(36).slice(2, 10)
-  return `${prefix}-${Date.now().toString(36)}-${random}`
 }
 
 export function formatElapsed(milliseconds) {

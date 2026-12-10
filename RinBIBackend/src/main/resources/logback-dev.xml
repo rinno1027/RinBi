@@ -66,6 +66,8 @@
         <logger name="_org.springframework" level="INFO"/>
         <logger name="org.mybatis" level="INFO"/>
         <logger name="com.baomidou" level="INFO"/>
+        <logger name="org.quartz" level="INFO"/>
+        <logger name="org.postgresql" level="INFO"/>
 
         <!-- 连接池与数据库驱动 -->
         <logger name="com.zaxxer.hikari" level="INFO"/>

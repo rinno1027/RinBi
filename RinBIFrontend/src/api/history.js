@@ -16,6 +16,20 @@ export function fetchConversations(limit = 50, feature = '') {
   })
 }
 
+/**
+ * 从后端序列获取下一个会话 ID。
+ *
+ * @param {string} [feature] DATA_QA / REPORT
+ * @returns {Promise<{ conversationId: string }>}
+ */
+export function allocateConversationId(feature = 'DATA_QA') {
+  return request('/api/conversations/next-id', {
+    method: 'POST',
+    params: { feature },
+    timeout: 10000
+  })
+}
+
 /** 会话详情，包含可恢复的消息与结构化响应。 */
 export function fetchConversationDetail(conversationId) {
   return request(`/api/history/conversations/${encodeURIComponent(conversationId)}`, {

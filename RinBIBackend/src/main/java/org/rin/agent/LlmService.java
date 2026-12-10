@@ -189,8 +189,22 @@ public class LlmService {
                                  String schemaText, String templateText,
                                  String rulePromptJson, String previousPlanJson,
                                  String historyText, ChatTask task) {
+        return planReport(requirement, databaseKey, schemaText, templateText, rulePromptJson,
+                previousPlanJson, historyText, task, true);
+    }
+
+    /**
+     * 生成 / 调整 Excel 报表填充计划，并指定是否启用查询参数。
+     *
+     * <p>paramsEnabled=false 时在用户提示词中强制覆盖系统提示的参数化规则：
+     * SQL 不允许出现 {@code ?} 占位符，params 必须为空数组，以便创建定时任务。</p>
+     */
+    public ReportPlan planReport(String requirement, String databaseKey,
+                                 String schemaText, String templateText,
+                                 String rulePromptJson, String previousPlanJson,
+                                 String historyText, ChatTask task, boolean paramsEnabled) {
         String userPrompt = buildReportUserPrompt(requirement, databaseKey, schemaText,
-                templateText, rulePromptJson, previousPlanJson, historyText);
+                templateText, rulePromptJson, previousPlanJson, historyText, paramsEnabled);
         String raw = call(reportSystemPrompt, userPrompt, task);
         try {
             return parseReportPlan(raw);
@@ -220,8 +234,19 @@ public class LlmService {
     public int reportPromptChars(String requirement, String databaseKey, String schemaText,
                                  String templateText, String rulePromptJson,
                                  String previousPlanJson, String historyText) {
+        return reportPromptChars(requirement, databaseKey, schemaText, templateText,
+                rulePromptJson, previousPlanJson, historyText, true);
+    }
+
+    /**
+     * 估算报表规划输入字符数；参数开关会影响追加的提示词长度。
+     */
+    public int reportPromptChars(String requirement, String databaseKey, String schemaText,
+                                 String templateText, String rulePromptJson,
+                                 String previousPlanJson, String historyText,
+                                 boolean paramsEnabled) {
         String userPrompt = buildReportUserPrompt(requirement, databaseKey, schemaText,
-                templateText, rulePromptJson, previousPlanJson, historyText);
+                templateText, rulePromptJson, previousPlanJson, historyText, paramsEnabled);
         return (reportSystemPrompt == null ? 0 : reportSystemPrompt.length()) + userPrompt.length();
     }
 
@@ -557,6 +582,14 @@ public class LlmService {
                                          String schemaText, String templateText,
                                          String rulePromptJson, String previousPlanJson,
                                          String historyText) {
+        return buildReportUserPrompt(requirement, databaseKey, schemaText, templateText,
+                rulePromptJson, previousPlanJson, historyText, true);
+    }
+
+    private String buildReportUserPrompt(String requirement, String databaseKey,
+                                         String schemaText, String templateText,
+                                         String rulePromptJson, String previousPlanJson,
+                                         String historyText, boolean paramsEnabled) {
         StringBuilder prompt = new StringBuilder();
         prompt.append("可用数据库及表结构：\n").append(schemaText).append("\n\n");
         if (databaseKey != null && !databaseKey.trim().isEmpty()) {
@@ -571,6 +604,17 @@ public class LlmService {
                     .append("\n");
         }
         prompt.append("\nExcel 模板结构（坐标为 1-based）：\n").append(templateText);
+        if (paramsEnabled) {
+            prompt.append("\n参数模式：开启。请按系统提示第 11 条，把用户提供的筛选值抽取为 ? 参数，")
+                    .append("并在 sqls[].params 中按占位符顺序给出 name / label / type / value。\n");
+        } else {
+            prompt.append("\n参数模式：关闭（本次报表用于创建定时任务）。即使系统提示第 11 条要求参数化，")
+                    .append("本次也必须遵守以下规则：\n")
+                    .append("1. SQL 中禁止出现任何 ? 占位符，所有筛选条件必须写成固定值，")
+                    .append("或由你根据业务需求确定固定的时间口径；\n")
+                    .append("2. 每条 SQL 的 params 必须输出空数组 []；\n")
+                    .append("3. 报表每次定时执行都使用同一条 SQL，不得依赖运行时输入的参数。\n");
+        }
         if (historyText != null && !historyText.isBlank()) {
             prompt.append("\n历史对话（同一报表会话最近的需求与结果摘要，"
                     + "请据此理解本轮修改要求的上下文）：\n").append(historyText).append("\n");

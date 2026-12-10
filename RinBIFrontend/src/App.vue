@@ -13,15 +13,25 @@
         <div class="brand-text">
           <h1>
             RinBI
-            {{ bookmarkMode ? '报表收藏' : isReportMode ? '智能报表' : '数据问答' }}
+            {{
+              scheduleMode
+                ? '定时任务'
+                : bookmarkMode
+                  ? '报表收藏'
+                  : isReportMode
+                    ? '智能报表'
+                    : '数据问答'
+            }}
           </h1>
           <p>
             {{
-              bookmarkMode
-                ? '模板 + 填充计划 + 参数 → 快速重新导出'
-                : isReportMode
-                  ? 'Excel 模板 → 只读取数 → 多轮调整报表'
-                  : '自然语言 → 安全只读 SQL → 可视化结果'
+              scheduleMode
+                ? 'Cron 定时触发 → 复用取数计划 → 自动导出'
+                : bookmarkMode
+                  ? '模板 + 填充计划 + 参数 → 快速重新导出'
+                  : isReportMode
+                    ? 'Excel 模板 → 只读取数 → 多轮调整报表'
+                    : '自然语言 → 安全只读 SQL → 可视化结果'
             }}
           </p>
         </div>
@@ -49,10 +59,18 @@
           <span class="service-dot"></span>
           {{ serviceText }}
         </span>
-        <span class="user-chip" :title="currentUser.username">
+        <button
+          type="button"
+          class="user-chip user-chip-button"
+          :class="{ active: profileMode }"
+          :title="`个人中心 · ${currentUser.username}`"
+          aria-label="打开个人中心"
+          @click="toggleProfileMode"
+        >
           <span class="user-avatar">{{ userInitial }}</span>
           <span class="user-name">{{ currentUser.displayName || currentUser.username }}</span>
-        </span>
+          <span class="user-chip-caret" aria-hidden="true">▾</span>
+        </button>
         <button
           type="button"
           class="admin-toggle-button"
@@ -60,6 +78,14 @@
           @click="toggleBookmarkMode"
         >
           {{ bookmarkMode ? '返回问答' : '报表收藏' }}
+        </button>
+        <button
+          type="button"
+          class="admin-toggle-button"
+          :class="{ active: scheduleMode }"
+          @click="toggleScheduleMode"
+        >
+          {{ scheduleMode ? '返回问答' : '定时任务' }}
         </button>
         <button
           v-if="isAdmin"
@@ -80,7 +106,7 @@
           {{ ruleMode ? '返回问答' : '统计规则' }}
         </button>
         <button
-          v-if="!consoleMode && !ruleMode && !bookmarkMode"
+          v-if="!consoleMode && !ruleMode && !bookmarkMode && !scheduleMode"
           type="button"
           class="clear-button"
           :disabled="sending || clearing || (!messages.length && !activeConversationId)"
@@ -93,6 +119,12 @@
         </button>
       </div>
     </header>
+
+    <ProfilePanel
+      v-if="profileMode"
+      :current-user="currentUser"
+      @close="profileMode = false"
+    />
 
     <AdminConsole
       v-if="consoleMode && isAdmin"
@@ -112,6 +144,12 @@
     <ReportBookmarkPanel
       v-else-if="bookmarkMode"
       @close="closeBookmarkPanel"
+    />
+
+    <ReportSchedulePanel
+      v-else-if="scheduleMode"
+      :current-user="currentUser"
+      @close="closeSchedulePanel"
     />
 
     <div v-else class="app-body">
@@ -257,6 +295,20 @@
             上传 Excel 模板后即可描述需求，并可在本会话中多轮要求模型调整报表内容。
           </p>
 
+          <div v-if="reportTemplate" class="template-param-toggle">
+            <div class="template-param-text">
+              <span class="template-param-title">启用查询参数</span>
+              <span class="template-param-hint">
+                开启时模型可把年份、月份等抽取为参数；关闭后生成不带参数的 SQL，才能创建定时任务。
+              </span>
+            </div>
+            <el-switch
+              v-model="reportParamsEnabled"
+              :disabled="sending || rollingOver"
+              @change="handleParamsEnabledChange"
+            />
+          </div>
+
           <p v-if="reportTemplate" class="template-usage">
             上下文占用 {{ reportInputChars }} / {{ reportInputLimit || '—' }} 字符
           </p>
@@ -378,6 +430,7 @@
               v-for="message in messages"
               :key="message.id"
               :message="message"
+              @schedule-created="handleScheduleCreated"
             />
           </div>
         </div>
@@ -555,7 +608,9 @@ import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import AdminConsole from './components/AdminConsole.vue'
 import ChatMessage from './components/ChatMessage.vue'
 import LoginView from './components/LoginView.vue'
+import ProfilePanel from './components/ProfilePanel.vue'
 import ReportBookmarkPanel from './components/ReportBookmarkPanel.vue'
+import ReportSchedulePanel from './components/ReportSchedulePanel.vue'
 import RulePanel from './components/RulePanel.vue'
 import { deleteConversation, fetchDatabases, fetchHealth, sendQuestion, stopConversation } from './api/agent'
 import { fetchCurrentUser, logout } from './api/auth'
@@ -566,6 +621,7 @@ import {
   uploadReportTemplate
 } from './api/report'
 import {
+  allocateConversationId,
   deleteHistoryConversation,
   fetchConversationDetail,
   fetchConversations,
@@ -573,7 +629,7 @@ import {
 } from './api/history'
 import { fetchRuleOptions } from './api/rules'
 import { fetchModelOptions, fetchModelContext, updateModelPreference } from './api/models'
-import { createConversationId, FEATURE, formatDateTime, STORAGE_KEYS } from './utils/format'
+import { FEATURE, formatDateTime, STORAGE_KEYS } from './utils/format'
 import { clearToken, getToken, UNAUTHORIZED_EVENT } from './utils/session'
 
 const currentUser = ref(null)
@@ -583,6 +639,9 @@ const consoleMode = ref(false)
 const consoleTab = ref('users')
 const ruleMode = ref(false)
 const bookmarkMode = ref(false)
+const scheduleMode = ref(false)
+const profileMode = ref(false)
+const reportParamsEnabled = ref(readStorage(STORAGE_KEYS.reportParamsEnabled) !== '0')
 const modelOptions = ref([])
 const selectedModelId = ref(null)
 const loadingModels = ref(false)
@@ -857,8 +916,19 @@ function toggleRuleMode() {
   if (ruleMode.value) {
     consoleMode.value = false
     bookmarkMode.value = false
+    scheduleMode.value = false
   } else {
     refreshWorkspace()
+  }
+}
+
+/**
+ * 查询参数开关：关闭后模型生成不带 ? 占位符的 SQL，报表可创建定时任务。
+ */
+function handleParamsEnabledChange(value) {
+  writeStorage(STORAGE_KEYS.reportParamsEnabled, value ? '1' : '0')
+  if (!value) {
+    ElMessage.info('已关闭查询参数：下一次生成将输出不带参数的 SQL，可用于创建定时任务')
   }
 }
 
@@ -887,6 +957,7 @@ function toggleConsole() {
     consoleTab.value = 'users'
     ruleMode.value = false
     bookmarkMode.value = false
+    scheduleMode.value = false
   } else {
     refreshWorkspace()
   }
@@ -898,6 +969,13 @@ async function closeConsole() {
 }
 
 /**
+ * 点击右上角用户信息打开个人中心；个人中心以弹框展示，不切换主工作区。
+ */
+function toggleProfileMode() {
+  profileMode.value = !profileMode.value
+}
+
+/**
  * 右上角“报表收藏”入口：切换到独立的收藏页面，支持分页、修改参数直接重新生成。
  */
 function toggleBookmarkMode() {
@@ -905,6 +983,7 @@ function toggleBookmarkMode() {
   if (bookmarkMode.value) {
     consoleMode.value = false
     ruleMode.value = false
+    scheduleMode.value = false
   }
 }
 
@@ -912,8 +991,36 @@ function closeBookmarkPanel() {
   bookmarkMode.value = false
 }
 
+/**
+ * 右上角“定时任务”入口：独立展示所有定时任务、执行历史与操作。
+ */
+function toggleScheduleMode() {
+  scheduleMode.value = !scheduleMode.value
+  if (scheduleMode.value) {
+    consoleMode.value = false
+    ruleMode.value = false
+    bookmarkMode.value = false
+  }
+}
+
+function closeSchedulePanel() {
+  scheduleMode.value = false
+  refreshWorkspace()
+}
+
+/**
+ * 报表生成结果中创建定时任务成功后，自动跳转到定时任务界面。
+ */
+function handleScheduleCreated() {
+  consoleMode.value = false
+  ruleMode.value = false
+  bookmarkMode.value = false
+  scheduleMode.value = true
+}
+
 function openRuleManager() {
   bookmarkMode.value = false
+  scheduleMode.value = false
   if (isAdmin.value) {
     consoleTab.value = 'rules'
     consoleMode.value = true
@@ -1080,6 +1187,7 @@ function resetActiveConversation() {
  */
 async function switchFeature(feature) {
   bookmarkMode.value = false
+  scheduleMode.value = false
   const next = feature === 'report' ? 'report' : 'chat'
   if (next === activeFeature.value) {
     return
@@ -1344,6 +1452,8 @@ async function handleAuthenticated(user) {
   consoleMode.value = false
   ruleMode.value = false
   bookmarkMode.value = false
+  scheduleMode.value = false
+  profileMode.value = false
   resetRuleSelection()
   if (user) {
     currentUser.value = user
@@ -1374,6 +1484,8 @@ async function handleLogout() {
     consoleMode.value = false
     ruleMode.value = false
     bookmarkMode.value = false
+    scheduleMode.value = false
+    profileMode.value = false
     resetRuleSelection()
     resetConversationState()
     historyList.value = []
@@ -1398,6 +1510,7 @@ function handleUnauthorized() {
   loggingOut.value = false
   consoleMode.value = false
   ruleMode.value = false
+  profileMode.value = false
   resetRuleSelection()
   resetConversationState()
   historyList.value = []
@@ -1494,6 +1607,31 @@ async function handleSend() {
   }
 
   const text = question.value.trim()
+  // 取号期间先占用 sending，避免快速双击同时发起两条首次请求。
+  sending.value = true
+  // 首次提问先从后端数据库序列获取会话 ID，保证停止、重试期间也有稳定 ID。
+  let chatConversationId = conversationId.value
+  if (!chatConversationId) {
+    try {
+      const allocated = await allocateConversationId(FEATURE.chat)
+      chatConversationId = (allocated && allocated.conversationId) || ''
+    } catch (error) {
+      sending.value = false
+      if (error.status !== 401) {
+        ElMessage.error(
+          error && error.message ? `获取会话编号失败：${error.message}` : '获取会话编号失败，请稍后重试'
+        )
+      }
+      return
+    }
+    if (!chatConversationId) {
+      sending.value = false
+      ElMessage.error('后端未返回会话编号，请稍后重试')
+      return
+    }
+    conversationId.value = chatConversationId
+    writeStorage(STORAGE_KEYS.conversationId, chatConversationId)
+  }
   question.value = ''
   messages.value.push({
     id: nextMessageId(),
@@ -1515,11 +1653,6 @@ async function handleSend() {
 
   sending.value = true
   await scrollToBottom()
-
-  // 首次提问即由前端生成合规会话 id，失败重试时仍能复用同一会话。
-  const chatConversationId = conversationId.value || createConversationId()
-  conversationId.value = chatConversationId
-  writeStorage(STORAGE_KEYS.conversationId, chatConversationId)
 
   const applyConversationId = (nextId) => {
     if (!nextId) {
@@ -1908,8 +2041,31 @@ async function handleTemplateFile(event) {
     return
   }
 
-  const targetConversationId = reportConversationId.value || createConversationId('rep')
+  // 报表会话 ID 同样由后端数据库序列生成；首次上传前先取号。
+  // 取号期间先占用 uploadingTemplate，避免重复选择文件并发上传。
   uploadingTemplate.value = true
+  let targetConversationId = reportConversationId.value
+  if (!targetConversationId) {
+    try {
+      const allocated = await allocateConversationId(FEATURE.report)
+      targetConversationId = (allocated && allocated.conversationId) || ''
+    } catch (error) {
+      uploadingTemplate.value = false
+      if (error.status !== 401) {
+        ElMessage.error(
+          error && error.message ? `获取会话编号失败：${error.message}` : '获取会话编号失败，请稍后重试'
+        )
+      }
+      return
+    }
+    if (!targetConversationId) {
+      uploadingTemplate.value = false
+      ElMessage.error('后端未返回会话编号，请稍后重试')
+      return
+    }
+    reportConversationId.value = targetConversationId
+    writeStorage(STORAGE_KEYS.reportConversationId, targetConversationId)
+  }
   sending.value = true
   try {
     const info = await uploadReportTemplate({
@@ -1980,7 +2136,9 @@ async function handleReportMessage() {
       question: text,
       database: selectedDatabase.value,
       // 与数据问答共用左侧规则选择：仅在指定数据源时注入勾选的统计规则
-      ruleIds: selectedDatabase.value ? [...selectedRuleIds.value] : []
+      ruleIds: selectedDatabase.value ? [...selectedRuleIds.value] : [],
+      // 关闭后模型生成不带 ? 占位符的 SQL，报表可直接创建定时任务
+      paramsEnabled: reportParamsEnabled.value
     })
     if (response && response.conversationId) {
       reportConversationId.value = response.conversationId

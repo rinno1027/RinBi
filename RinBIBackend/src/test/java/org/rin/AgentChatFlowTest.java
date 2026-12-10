@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -220,6 +221,38 @@ class AgentChatFlowTest {
         assertNull(done.getSql(), "默认不返回 SQL，避免泄漏真实表名/字段名");
         assertEquals("华东", done.getTable().getRows().get(0).get(0));
         assertTrue(done.getElapsedMs() != null && done.getElapsedMs() >= 0);
+    }
+
+    @Test
+    void allocatesConversationIdFromDatabaseSequence() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/conversations/next-id")
+                        .param("feature", "REPORT")
+                        .header("Authorization", authHeader()))
+                .andExpect(status().isOk())
+                .andReturn();
+        String conversationId = objectMapper.readTree(
+                        result.getResponse().getContentAsByteArray())
+                .path("conversationId").asText();
+        assertTrue(conversationId.matches("rep-\\d{8}-\\d+"),
+                "会话 ID 应由数据库序列生成并带日期段，实际为：" + conversationId);
+    }
+
+    @Test
+    void generatesConversationIdFromDatabaseSequenceWhenOmitted() throws Exception {
+        stubModel("{\"feasible\":true,\"database\":\"demo\","
+                        + "\"sql\":\"SELECT region, COUNT(*) AS 客户数量 FROM customer "
+                        + "GROUP BY region ORDER BY 客户数量 DESC\","
+                        + "\"explanation\":\"按地区统计客户数\"}",
+                "华东地区客户数量最多。");
+
+        String content = performChat("{\"question\":\"每个地区有多少客户？\"}");
+
+        ChatResponse meta = objectMapper.readValue(eventData(content, "meta"), ChatResponse.class);
+        assertNotNull(meta.getConversationId());
+        assertTrue(meta.getConversationId().matches("conv-\\d{8}-\\d+"),
+                "会话 ID 应来自数据库序列并带日期段，实际为：" + meta.getConversationId());
+        ChatResponse done = objectMapper.readValue(eventData(content, "done"), ChatResponse.class);
+        assertEquals(meta.getConversationId(), done.getConversationId());
     }
 
     @Test

@@ -237,7 +237,7 @@ async function requestReportApi(url, options, { timeout, timeoutMessage } = {}) 
  *
  * @param {object} options
  * @param {File} options.file 模板文件（.xlsx / .xls）
- * @param {string} [options.conversationId] 报表会话 id，缺省时由后端生成 rep- 前缀的 id
+ * @param {string} [options.conversationId] 报表会话 id；缺省时由后端从 PostgreSQL 序列生成 rep-<序号>
  * @returns {Promise<object>} ReportTemplateInfo
  */
 export function uploadReportTemplate({ file, conversationId } = {}) {
@@ -275,7 +275,8 @@ export function continueReport({
   templateId,
   question,
   database,
-  ruleIds
+  ruleIds,
+  paramsEnabled = true
 } = {}) {
   if (!conversationId) {
     return Promise.reject(
@@ -296,6 +297,8 @@ export function continueReport({
     // 与 /api/agent/chat 一致：统计规则只随显式选择的数据源生效。
     payload.ruleIds = ruleIds
   }
+  // 关闭后要求模型生成不带 ? 占位符的 SQL，生成的报表才能创建定时任务。
+  payload.paramsEnabled = Boolean(paramsEnabled)
   return requestReportApi(
     `${API_BASE}/api/report/chat`,
     {
@@ -401,5 +404,136 @@ export async function downloadReportBookmarkTemplate({ bookmarkId, templateName 
     fileName: templateName,
     fallbackName: `bookmark-template-${bookmarkId}.xlsx`,
     errorPrefix: '收藏模板下载失败'
+  })
+}
+
+/**
+ * 从一次报表生成结果创建 Quartz 定时任务。
+ * 任务复用收藏同款的模板快照与无参数取数计划，执行时不调用模型。
+ *
+ * @param {object} options
+ * @param {number} options.fileId 报表文件 id
+ * @param {string} options.cronExpression Quartz Cron（秒 分 时 日 月 周）
+ * @param {string} [options.zoneId] 时区，默认 Asia/Shanghai
+ * @param {string} [options.title] 任务名称
+ * @returns {Promise<object>} ReportScheduleView
+ */
+export function createReportSchedule({
+  fileId,
+  cronExpression,
+  zoneId,
+  title
+} = {}) {
+  if (!fileId) {
+    return Promise.reject(new ApiError('报表文件不存在，无法创建定时任务', { code: 'FILE_NOT_FOUND' }))
+  }
+  if (!cronExpression) {
+    return Promise.reject(new ApiError('请填写 Cron 表达式', { code: 'CRON_REQUIRED' }))
+  }
+  const payload = { fileId, cronExpression }
+  if (zoneId) {
+    payload.zoneId = zoneId
+  }
+  if (title) {
+    payload.title = title
+  }
+  return request('/api/report/schedules', {
+    method: 'POST',
+    body: payload,
+    timeout: 30000
+  })
+}
+
+/** 定时任务分页列表；管理员可看到全部用户的任务。 */
+export function fetchReportSchedules({ page = 1, size = 10, keyword, status } = {}) {
+  return request('/api/report/schedules', {
+    params: { page, size, keyword, status },
+    timeout: 15000
+  })
+}
+
+/** 定时任务执行历史分页。 */
+export function fetchReportScheduleRecords({ scheduleId, page = 1, size = 10 } = {}) {
+  if (!scheduleId) {
+    return Promise.reject(new ApiError('定时任务不存在', { code: 'SCHEDULE_NOT_FOUND' }))
+  }
+  return request(`/api/report/schedules/${encodeURIComponent(scheduleId)}/records`, {
+    params: { page, size },
+    timeout: 15000
+  })
+}
+
+/** 修改执行时间并重新注册 Quartz 触发器。 */
+export function updateReportScheduleCron({ scheduleId, cronExpression, zoneId } = {}) {
+  if (!scheduleId) {
+    return Promise.reject(new ApiError('定时任务不存在', { code: 'SCHEDULE_NOT_FOUND' }))
+  }
+  const payload = { cronExpression }
+  if (zoneId) {
+    payload.zoneId = zoneId
+  }
+  return request(`/api/report/schedules/${encodeURIComponent(scheduleId)}/cron`, {
+    method: 'PUT',
+    body: payload,
+    timeout: 30000
+  })
+}
+
+export function pauseReportSchedule(scheduleId) {
+  return request(`/api/report/schedules/${encodeURIComponent(scheduleId)}/pause`, {
+    method: 'POST',
+    timeout: 30000
+  })
+}
+
+export function resumeReportSchedule(scheduleId) {
+  return request(`/api/report/schedules/${encodeURIComponent(scheduleId)}/resume`, {
+    method: 'POST',
+    timeout: 30000
+  })
+}
+
+export function deleteReportSchedule(scheduleId) {
+  return request(`/api/report/schedules/${encodeURIComponent(scheduleId)}`, {
+    method: 'DELETE',
+    timeout: 15000
+  })
+}
+
+/** 立即生成一次；返回本次执行记录（含下载地址）。 */
+export function runReportScheduleNow(scheduleId) {
+  return request(`/api/report/schedules/${encodeURIComponent(scheduleId)}/run`, {
+    method: 'POST',
+    timeout: REPORT_TIMEOUT
+  })
+}
+
+/** 下载定时任务保存的模板快照。 */
+export async function downloadReportScheduleTemplate({ scheduleId, templateName } = {}) {
+  if (!scheduleId) {
+    throw new ApiError('定时任务不存在', { code: 'SCHEDULE_NOT_FOUND' })
+  }
+  return downloadBlob({
+    url: `${API_BASE}/api/report/schedules/${encodeURIComponent(scheduleId)}/template`,
+    fileName: templateName,
+    fallbackName: `schedule-template-${scheduleId}.xlsx`,
+    errorPrefix: '任务模板下载失败'
+  })
+}
+
+/** 下载某次执行生成的报表文件。 */
+export async function downloadReportScheduleRecordFile({
+  scheduleId,
+  recordId,
+  fileName
+} = {}) {
+  if (!scheduleId || !recordId) {
+    throw new ApiError('生成记录不存在', { code: 'RECORD_NOT_FOUND' })
+  }
+  return downloadBlob({
+    url: `${API_BASE}/api/report/schedules/${encodeURIComponent(scheduleId)}/records/${encodeURIComponent(recordId)}/file`,
+    fileName,
+    fallbackName: `schedule-${scheduleId}-${recordId}.xlsx`,
+    errorPrefix: '报表下载失败'
   })
 }

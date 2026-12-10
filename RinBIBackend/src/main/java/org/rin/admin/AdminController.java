@@ -6,6 +6,7 @@ import org.rin.admin.dto.DataSourceAccessRequest;
 import org.rin.admin.dto.DataSourceAccessView;
 import org.rin.admin.dto.DataSourceConfigRequest;
 import org.rin.admin.dto.PageResult;
+import org.rin.admin.dto.ResetPasswordRequest;
 import org.rin.auth.AuthService;
 import org.rin.auth.AuthUser;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,6 +57,17 @@ public class AdminController {
             @RequestAttribute(AuthService.AUTH_USER_ATTRIBUTE) AuthUser actor,
             @PathVariable Long userId) {
         return adminService.disableUser(actor, userId);
+    }
+
+    /**
+     * 管理员重置指定用户的密码；重置后该用户需要重新登录。
+     */
+    @PostMapping("/users/{userId}/reset-password")
+    public AdminUserView resetPassword(
+            @RequestAttribute(AuthService.AUTH_USER_ATTRIBUTE) AuthUser actor,
+            @PathVariable Long userId,
+            @RequestBody(required = false) ResetPasswordRequest request) {
+        return adminService.resetUserPassword(actor, userId, request);
     }
 
     @GetMapping("/datasources")

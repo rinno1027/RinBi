@@ -28,7 +28,7 @@ public interface StatRuleMapper extends BaseMapper<StatRule> {
             JOIN user_data_source uds ON uds.data_source_id = d.id AND uds.user_id = #{userId}
             LEFT JOIN sys_user cu ON cu.id = r.created_by
             LEFT JOIN sys_user uu ON uu.id = r.updated_by
-            WHERE d.enabled = 1
+            WHERE d.enabled = TRUE
             <if test="dataSourceKey != null and dataSourceKey != ''">
                 AND r.data_source_key = #{dataSourceKey}
             </if>
@@ -52,7 +52,7 @@ public interface StatRuleMapper extends BaseMapper<StatRule> {
             FROM stat_rule r
             JOIN data_source d ON d.db_key = r.data_source_key
             JOIN user_data_source uds ON uds.data_source_id = d.id AND uds.user_id = #{userId}
-            WHERE d.enabled = 1
+            WHERE d.enabled = TRUE
             <if test="dataSourceKey != null and dataSourceKey != ''">
                 AND r.data_source_key = #{dataSourceKey}
             </if>
@@ -75,7 +75,7 @@ public interface StatRuleMapper extends BaseMapper<StatRule> {
             JOIN user_data_source uds ON uds.data_source_id = d.id AND uds.user_id = #{userId}
             LEFT JOIN sys_user cu ON cu.id = r.created_by
             LEFT JOIN sys_user uu ON uu.id = r.updated_by
-            WHERE r.id = #{ruleId} AND d.enabled = 1
+            WHERE r.id = #{ruleId} AND d.enabled = TRUE
             """)
     StatRule selectAccessibleById(@Param("userId") Long userId,
                                   @Param("ruleId") Long ruleId);
@@ -99,7 +99,7 @@ public interface StatRuleMapper extends BaseMapper<StatRule> {
             FROM stat_rule r
             JOIN data_source d ON d.db_key = r.data_source_key
             JOIN user_data_source uds ON uds.data_source_id = d.id AND uds.user_id = #{userId}
-            WHERE d.enabled = 1 AND r.data_source_key = #{dataSourceKey}
+            WHERE d.enabled = TRUE AND r.data_source_key = #{dataSourceKey}
               AND r.id IN
             <foreach collection="ruleIds" item="id" open="(" separator="," close=")">
                 #{id}
@@ -120,7 +120,7 @@ public interface StatRuleMapper extends BaseMapper<StatRule> {
             FROM stat_rule r
             JOIN data_source d ON d.db_key = r.data_source_key
             JOIN user_data_source uds ON uds.data_source_id = d.id AND uds.user_id = #{userId}
-            WHERE d.enabled = 1 AND r.data_source_key = #{dataSourceKey}
+            WHERE d.enabled = TRUE AND r.data_source_key = #{dataSourceKey}
             ORDER BY r.rule_code
             """)
     List<StatRuleOption> selectOptions(@Param("userId") Long userId,

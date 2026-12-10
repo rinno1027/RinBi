@@ -15,6 +15,12 @@ import java.util.List;
 @Mapper
 public interface ReportBookmarkMapper extends BaseMapper<ReportBookmarkEntity> {
 
+    /**
+     * 同一用户下收藏名称是否已存在。
+     */
+    @Select("SELECT COUNT(*) FROM report_bookmark WHERE user_id = #{userId} AND title = #{title}")
+    long countByUserAndTitle(@Param("userId") Long userId, @Param("title") String title);
+
     @Select("<script>SELECT COUNT(*) FROM report_bookmark WHERE user_id = #{userId}"
             + "<if test='title != null and title != \"\"'>"
             + " AND title LIKE CONCAT('%', #{title}, '%')</if>"

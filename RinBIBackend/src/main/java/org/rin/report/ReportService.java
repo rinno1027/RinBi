@@ -17,6 +17,7 @@ import org.rin.exception.BadRequestException;
 import org.rin.exception.ChatCancelledException;
 import org.rin.exception.InputLimitException;
 import org.rin.exception.NotFoundException;
+import org.rin.history.ConversationIdService;
 import org.rin.history.HistoryService;
 import org.rin.history.HistoryService.HistoryExchange;
 import org.rin.history.entity.ChatConversation;
@@ -130,6 +131,9 @@ public class ReportService {
     private ReportTemplateStore templateStore;
 
     @Autowired
+    private ConversationIdService conversationIdService;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @Autowired
@@ -228,7 +232,8 @@ public class ReportService {
             throw new BadRequestException("请求体不能为空");
         }
         return chat(userId, request.getConversationId(), request.getTemplateId(),
-                request.getDatabase(), request.getQuestion(), request.getRuleIds());
+                request.getDatabase(), request.getQuestion(), request.getRuleIds(),
+                !Boolean.FALSE.equals(request.getParamsEnabled()));
     }
 
     /**
@@ -238,6 +243,14 @@ public class ReportService {
      */
     public ChatResponse chat(Long userId, String conversationId, Long templateId, String database,
                              String requirement, List<Long> ruleIds) {
+        return chat(userId, conversationId, templateId, database, requirement, ruleIds, true);
+    }
+
+    /**
+     * 带查询参数开关的报表会话请求；关闭时要求模型输出不带参数的 SQL。
+     */
+    public ChatResponse chat(Long userId, String conversationId, Long templateId, String database,
+                             String requirement, List<Long> ruleIds, boolean paramsEnabled) {
         String conversation = normalize(conversationId);
         if (conversation == null) {
             throw new BadRequestException("conversationId 不能为空，请先上传 Excel 模板创建报表会话");
@@ -251,7 +264,8 @@ public class ReportService {
         ModelRuntime runtime = modelConfigService.resolveForUser(userId);
         ModelContext.bind(runtime);
         try {
-            return doChat(userId, conversation, templateId, database, requirement, ruleIds, task);
+            return doChat(userId, conversation, templateId, database, requirement, ruleIds,
+                    paramsEnabled, task);
         } finally {
             ModelContext.unbind();
             task.unbind();
@@ -264,7 +278,8 @@ public class ReportService {
      * 被取消时抛出 {@link ChatCancelledException}，不写入取数计划与历史记录。
      */
     private ChatResponse doChat(Long userId, String conversation, Long templateId, String database,
-                                String requirement, List<Long> ruleIds, ChatTask task) {
+                                String requirement, List<Long> ruleIds, boolean paramsEnabled,
+                                ChatTask task) {
         long start = System.currentTimeMillis();
 
         ReportTemplateEntity templateEntity = templateId == null
@@ -326,7 +341,8 @@ public class ReportService {
 
         // 输入上限：先校验单轮提示词，再校验会话累计消耗，避免超长上下文直接打到模型
         int promptChars = llmService.reportPromptChars(effectivePrompt, requestedDatabase,
-                schemaText, templateText, rulePromptJson, previousPlanJson, historyText);
+                schemaText, templateText, rulePromptJson, previousPlanJson, historyText,
+                paramsEnabled);
         int promptLimit = maxPromptChars();
         if (promptChars > promptLimit) {
             throw new InputLimitException("本轮报表输入已达到模型单轮上限（" + promptChars + "/"
@@ -344,7 +360,7 @@ public class ReportService {
         throwIfCancelled(task);
         try {
             plan = llmService.planReport(effectivePrompt, requestedDatabase, schemaText, templateText,
-                    rulePromptJson, previousPlanJson, historyText, task);
+                    rulePromptJson, previousPlanJson, historyText, task, paramsEnabled);
         } catch (ChatCancelledException e) {
             // 取消不能被下面的“计划生成失败”包装掉，否则会返回 400 而不是停止本次生成。
             throw e;
@@ -358,11 +374,14 @@ public class ReportService {
                     + defaultValue(plan.getReason(), "模板与可用数据结构不匹配"));
         }
 
+        List<ReportPlan.SqlSpec> sqls = validateSqlSpecs(plan);
+        if (!paramsEnabled) {
+            ensureNoParams(sqls);
+        }
         String databaseKey = requestedDatabase != null
                 ? requestedDatabase
                 : resolveDatabase(userId, plan.getDatabase(), availableDatabases);
         DataSourceDefinition definition = databaseRegistry.requireOwned(userId, databaseKey);
-        List<ReportPlan.SqlSpec> sqls = validateSqlSpecs(plan);
         Map<String, QueryResult> results = executeSqls(userId, databaseKey, sqls, task);
         throwIfCancelled(task);
         List<String> warnings = new ArrayList<>();
@@ -460,6 +479,19 @@ public class ReportService {
             validateSqlParams(spec);
         }
         return sqls;
+    }
+
+    /**
+     * 关闭查询参数时必须确保所有 SQL 都没有 {@code ?} 占位符；
+     * 否则模型返回了参数，无法用于定时任务，直接提示重新生成。
+     */
+    private void ensureNoParams(List<ReportPlan.SqlSpec> sqls) {
+        for (ReportPlan.SqlSpec spec : sqls) {
+            if (spec.getParams() != null && !spec.getParams().isEmpty()) {
+                throw new BadRequestException("已关闭查询参数，但模型仍为 SQL 别名 "
+                        + spec.getAlias() + " 生成了参数；请重新生成，或开启查询参数后再试");
+            }
+        }
     }
 
     /**
@@ -1105,8 +1137,12 @@ public class ReportService {
                 : name;
     }
 
-    static String contentType(String extension) {
-        return ".xls".equalsIgnoreCase(extension) ? XLS_CONTENT_TYPE : XLSX_CONTENT_TYPE;
+    /**
+     * 根据文件名（或扩展名）返回 Excel MIME 类型。
+     */
+    public static String contentType(String extension) {
+        return extension != null && extension.toLowerCase(Locale.ROOT).endsWith(".xls")
+                ? XLS_CONTENT_TYPE : XLSX_CONTENT_TYPE;
     }
 
     private String buildAnswer(String fileName, String databaseName, String summary,
@@ -1153,12 +1189,13 @@ public class ReportService {
     }
 
     /**
-     * 智能报表会话 ID：缺省时生成 rep- 前缀的会话 ID，便于与数据问答会话区分。
+     * 智能报表会话 ID：缺省时从数据库序列生成 rep- 前缀的会话 ID，便于与数据问答会话区分。
      */
     private String resolveReportConversationId(String conversationId) {
         String normalized = normalize(conversationId);
         if (normalized == null) {
-            return "rep-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+            // 报表会话 ID 与数据问答共用数据库序列，前缀区分功能类型。
+            return conversationIdService.nextReportId();
         }
         validateConversationId(normalized);
         return normalized;

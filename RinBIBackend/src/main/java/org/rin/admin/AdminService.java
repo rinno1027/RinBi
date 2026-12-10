@@ -7,6 +7,7 @@ import org.rin.admin.dto.DataSourceAccessRequest;
 import org.rin.admin.dto.DataSourceAccessView;
 import org.rin.admin.dto.DataSourceConfigRequest;
 import org.rin.admin.dto.PageResult;
+import org.rin.admin.dto.ResetPasswordRequest;
 import org.rin.auth.AuthService;
 import org.rin.auth.AuthUser;
 import org.rin.auth.entity.SysUser;
@@ -121,6 +122,32 @@ public class AdminService {
         target.setUpdatedAt(LocalDateTime.now());
         userMapper.updateById(target);
         authService.revokeUserSessions(userId);
+        return toUserView(target);
+    }
+
+    /**
+     * 管理员重置指定用户的密码。
+     *
+     * <p>重置后目标用户的全部在线会话立即失效，需要使用新密码重新登录。
+     * 当前管理员自己的密码请通过个人中心修改，避免误操作导致当前会话中断。</p>
+     */
+    @Transactional
+    public AdminUserView resetUserPassword(AuthUser actor, Long userId,
+                                           ResetPasswordRequest request) {
+        requireAdmin(actor);
+        if (Objects.equals(actor.id(), userId)) {
+            throw new BadRequestException("请在个人中心修改当前管理员密码");
+        }
+        if (request == null) {
+            throw new BadRequestException("重置密码请求体不能为空");
+        }
+        SysUser target = requireUser(userId);
+        authService.validatePassword(request.getNewPassword());
+        target.setPasswordHash(authService.hashPassword(request.getNewPassword()));
+        target.setUpdatedAt(LocalDateTime.now());
+        userMapper.updateById(target);
+        authService.revokeUserSessions(userId);
+        log.info("管理员重置用户密码: actorId={}, targetUserId={}", actor.id(), userId);
         return toUserView(target);
     }
 

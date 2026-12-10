@@ -137,6 +137,22 @@
   font-size: 12px;
 }
 
+.user-chip-button {
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.user-chip-button:hover,
+.user-chip-button.active {
+  border-color: rgba(126, 206, 255, 0.62);
+  background: rgba(126, 206, 255, 0.16);
+}
+
+.user-chip-button:focus-visible {
+  outline: 2px solid rgba(126, 206, 255, 0.82);
+  outline-offset: 2px;
+}
+
 .user-avatar {
   display: grid;
   place-items: center;
@@ -155,6 +171,12 @@
   max-width: 130px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.user-chip-caret {
+  color: rgba(220, 234, 255, 0.58);
+  font-size: 10px;
+  line-height: 1;
 }
 
 .logout-button {

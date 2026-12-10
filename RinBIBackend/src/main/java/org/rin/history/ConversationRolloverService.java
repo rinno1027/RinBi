@@ -23,7 +23,6 @@ import org.springframework.util.StringUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 
 /**
  * 会话续接：上下文达到模型上限比例后，把上一会话压缩成摘要并创建一个同类型的新会话。
@@ -54,6 +53,9 @@ public class ConversationRolloverService {
     @Autowired
     private AgentProperties properties;
 
+    @Autowired
+    private ConversationIdService conversationIdService;
+
     public ConversationRolloverResult rollover(Long userId, ConversationRolloverRequest request) {
         if (request == null || !StringUtils.hasText(request.getConversationId())) {
             throw new BadRequestException("缺少当前会话 ID");
@@ -82,7 +84,7 @@ public class ConversationRolloverService {
         }
 
         String summary = buildSummary(userId, source, feature);
-        String newConversationId = generateConversationId(feature);
+        String newConversationId = conversationIdService.nextId(feature);
         String title = "续接：" + defaultValue(source.getTitle(), "会话");
         historyService.createRolloverConversation(userId, newConversationId, feature,
                 database, title, summary);
@@ -243,12 +245,6 @@ public class ConversationRolloverService {
             return List.of();
         }
         return ruleIds.stream().filter(Objects::nonNull).distinct().toList();
-    }
-
-    private static String generateConversationId(String feature) {
-        String prefix = HistoryService.FEATURE_REPORT.equals(feature) ? "rep" : "conv";
-        String id = prefix + "-" + UUID.randomUUID().toString().replace("-", "");
-        return id.length() > 64 ? id.substring(0, 64) : id;
     }
 
     private ReportTemplateInfo toTemplateInfo(ReportTemplateEntity entity) {

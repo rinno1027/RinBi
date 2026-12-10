@@ -99,13 +99,15 @@ public class ReportBookmarkService {
         String databaseKey = resolveDatabaseKey(userId, file, plan);
         DataSourceDefinition definition = databaseRegistry.requireOwned(userId, databaseKey);
         String modelName = resolveModelName(file);
+        String title = resolveBookmarkTitle(userId, request.getTitle(), modelName,
+                template.getTemplateName());
 
         byte[] templateBytes = templateStore.read(template);
         String storedName = bookmarkStore.saveTemplate(template.getTemplateName(), templateBytes);
 
         ReportBookmarkEntity entity = new ReportBookmarkEntity();
         entity.setUserId(userId);
-        entity.setTitle(buildBookmarkTitle(modelName, template.getTemplateName()));
+        entity.setTitle(title);
         entity.setTemplateName(template.getTemplateName());
         entity.setTemplateStoredName(storedName);
         entity.setTemplateContentType(template.getContentType());
@@ -378,7 +380,29 @@ public class ReportBookmarkService {
     }
 
     /**
-     * 收藏名称固定为“模板名称 + _模型名称报表导出”，摘要单独展示。
+     * 解析收藏名称：用户可在创建时自定义；留空时使用默认名称。
+     * 同一用户下的收藏名称必须唯一。
+     */
+    private String resolveBookmarkTitle(Long userId, String requestedTitle, String modelName,
+                                        String templateName) {
+        String provided = normalize(requestedTitle);
+        String title;
+        if (provided != null) {
+            if (provided.length() > MAX_TITLE_LENGTH) {
+                throw new BadRequestException("收藏名称不能超过 " + MAX_TITLE_LENGTH + " 个字符");
+            }
+            title = provided;
+        } else {
+            title = buildBookmarkTitle(modelName, templateName);
+        }
+        if (bookmarkMapper.countByUserAndTitle(userId, title) > 0) {
+            throw new BadRequestException("该收藏已存在");
+        }
+        return title;
+    }
+
+    /**
+     * 收藏名称默认按“模板名称 + _模型名称报表导出”生成，摘要单独展示。
      */
     private String buildBookmarkTitle(String modelName, String templateName) {
         String model = defaultValue(modelName, "未知模型");

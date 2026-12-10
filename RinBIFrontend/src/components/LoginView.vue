@@ -4,7 +4,7 @@
       <div class="login-brand">
         <div class="brand-mark login-mark">R</div>
         <div class="login-brand-text">
-          <h1>RinBI 数据问答</h1>
+          <h1>RinBI Agent</h1>
           <p>登录后使用自己的数据源与历史会话</p>
         </div>
       </div>

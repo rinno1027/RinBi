@@ -21,6 +21,15 @@ export function disableAdminUser(userId) {
   })
 }
 
+/** 管理员：重置指定用户密码；重置后该用户需要重新登录。 */
+export function resetAdminUserPassword(userId, newPassword) {
+  return request(`/api/admin/users/${encodeURIComponent(userId)}/reset-password`, {
+    method: 'POST',
+    body: { newPassword },
+    timeout: 15000
+  })
+}
+
 /** 管理员：全局数据源分页。 */
 export function fetchAdminDataSources(params = {}) {
   return request('/api/admin/datasources', { params, timeout: 15000 })
