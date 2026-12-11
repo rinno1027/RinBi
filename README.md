@@ -827,7 +827,9 @@ agent:
 <img width="1909" height="880" alt="ScreenShot_2026-12-04_235819_785" src="https://github.com/user-attachments/assets/14d6cef3-9f25-405a-a8e1-bdd461e15a50" />
 <img width="1919" height="880" alt="ScreenShot_2026-12-04_235714_927" src="https://github.com/user-attachments/assets/9525ed77-1c36-4941-8ba6-b2e63ba96be5" />
 
-
+### 定时任务
+<img width="1918" height="890" alt="RinBI-数据分析助手 (2)" src="https://github.com/user-attachments/assets/f2b3b43d-172c-479c-a012-26b7055cacae" />
+<img width="1921" height="895" alt="RinBI-数据分析助手 (3)" src="https://github.com/user-attachments/assets/f19a06fa-c778-4156-8ff0-d719eb4a3a8a" />
 
 
 
