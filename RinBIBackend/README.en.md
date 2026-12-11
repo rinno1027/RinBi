@@ -28,6 +28,7 @@ The frontend is documented in [RinBIFrontend/README.en.md](../RinBIFrontend/READ
 | **Sequence-based conversation IDs** | Data Q&A and reports share the PostgreSQL sequence `conversation_id_seq`; IDs use `conv-<yyyyMMdd>-<n>` / `rep-<yyyyMMdd>-<n>`. `POST /api/conversations/next-id` allocates an ID before the first request, and the application no longer uses UUID or frontend-generated conversation IDs. |
 | **Editable unique names** | Bookmark and schedule names can be edited at creation. Names are unique per user; duplicates return `该收藏已存在` / `该任务已存在`. |
 | **Profile and password management** | Clicking the header user chip opens the profile dialog. Users can change their own password; the current token stays valid while other sessions are revoked. Administrators can reset any other user's password in User Management; the target user must sign in again. |
+| **Frontend toolchain** | The frontend baseline moves to Node.js `24.24.0` / npm 11, Vite `8.4.2`, and `@vitejs/plugin-vue` `6.1.1`, with markdown-it 15 and DOMPurify 3.5. `.nvmrc` and `.node-version` are provided for version switching. |
 
 ## v2.1.1 highlights
 
@@ -197,7 +198,7 @@ User accounts, data sources, grants, rules, model configurations, reports, bookm
 - Maven 3.6.3 or newer; Maven 3.9.x is recommended.
 - PostgreSQL 12+ for the metadata database (create the `rinbidb` database first).
 - Network access to an OpenAI-compatible LLM endpoint, or a local Ollama instance. Model endpoints are configured in the admin console after the first start, not in YAML.
-- Node.js 14.16 or newer only if you also run the frontend from this repository.
+- Node.js 24.24.0+ and npm 11+ only if you also run the frontend from this repository. The frontend uses Vite 8; see `RinBIFrontend/.nvmrc`.
 
 ## Quick start
 

@@ -17,6 +17,7 @@ This document describes the frontend only. Backend setup and API details are in 
 - **Visual Cron builder**: `QuartzCron` supports interval, daily, weekly, monthly, yearly, and custom modes; users pick frequency/time and the Quartz expression is generated automatically, with no Cron knowledge required.
 - **Editable unique names**: bookmark names can be edited before saving, and schedule names can be edited at creation. The backend enforces per-user uniqueness and returns `该收藏已存在` / `该任务已存在` on duplicates.
 - **Profile and password management**: clicking the header user chip opens the profile dialog. Users can review their account and change their password; the current session stays valid while the backend revokes other sessions. Administrators can reset any other user's password from User Management.
+- **Node.js 24 and Vite 8 upgrade**: the frontend baseline is now Node.js `24.24.0` / npm 11. Vite moves from `2.9.18` to `8.4.2`, and `@vitejs/plugin-vue` from `2.3.4` to `6.1.1`. markdown-it 15 and DOMPurify 3.5 are aligned with the new toolchain, the npm 11 lockfile is regenerated, and `.nvmrc` / `.node-version` are provided so `nvm use` selects the required version.
 
 ## v2.1.1 highlights
 
@@ -94,16 +95,16 @@ This document describes the frontend only. Backend setup and API details are in 
 | Area | Technology |
 | --- | --- |
 | Framework | Vue 3.2 with `<script setup>` |
-| Build | Vite 2.9.18 |
+| Build | Vite 8.4.2 (Node.js 24.24.0+) |
 | UI | Element Plus 2.2.36 |
-| Markdown | markdown-it 12.3.2 and DOMPurify 2.4.7 |
+| Markdown | markdown-it 15.0.3 and DOMPurify 3.5.1 |
 | Charts | ECharts 5.4.3, loaded lazily through `ChartPanel` |
 | PDF | html2pdf.js, imported dynamically only when exporting |
 | HTTP | Native `fetch` with JSON helpers and a streaming SSE parser |
 
 ## Requirements
 
-- Node.js 14.16 or newer.
+- Node.js 24.24.0 or newer and npm 11+ (`nvm use` reads `.nvmrc`).
 - npm with lockfile support (`npm ci` is the recommended install command).
 - A running RinBI backend. The default development address is `http://localhost:8080`.
 - A browser with `fetch`, `ReadableStream`, `ResizeObserver`, and ES module support.

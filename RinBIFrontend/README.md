@@ -15,6 +15,7 @@ RinBI 数据分析助手的前端，基于 Vue 3 + Vite + Element Plus。登录�
 - **可视化 Cron 生成**：`QuartzCron` 支持按间隔、每天、每周、每月、每年等模式，用户选择时间即可自动生成 Quartz 表达式，无需了解 Cron 语法；自定义模式可直接输入表达式。
 - **名称可编辑且唯一**：收藏报表时通过输入框修改收藏名称，创建定时任务时可修改任务名称；留空使用默认名称。后端按用户校验唯一性，重复时提示「该收藏已存在」/「该任务已存在」。
 - **个人中心与密码管理**：点击右上角用户信息打开个人中心，可查看账号信息并修改密码；当前页面保持登录，其他设备会话由后端吊销。管理员在用户管理中可为任意其他用户重置密码。
+- **Node.js 24 与 Vite 8 升级**：前端基线升级到 Node.js `24.24.0` / npm 11；Vite 由 `2.9.18` 升级到 `8.4.2`，`@vitejs/plugin-vue` 由 `2.3.4` 升级到 `6.1.1`。同步升级 markdown-it 15、DOMPurify 3.5，重新生成 npm 11 锁文件；新增 `.nvmrc` 与 `.node-version`，执行 `nvm use` 即可切换。
 
 ## v2.1.1 更新亮点
 
@@ -59,13 +60,15 @@ RinBI 数据分析助手的前端，基于 Vue 3 + Vite + Element Plus。登录�
 | 用途 | 技术 |
 | --- | --- |
 | 框架 | Vue 3.2（`<script setup>`） |
-| 构建 | Vite 2.9 |
+| 构建 | Vite 8.4（Node.js 24.24.0+） |
 | UI | Element Plus 2.2 |
-| Markdown | markdown-it 12 + DOMPurify 2.4 |
+| Markdown | markdown-it 15 + DOMPurify 3.5 |
 | 图表 | ECharts 5.4.3（按需引入，`ChartPanel` 懒加载） |
 | 请求 | 原生 `fetch` + `ReadableStream` 解析 SSE |
 
 ## 快速开始
+
+环境要求：Node.js 24.24.0+、npm 11+（可使用 `nvm use` 读取 `.nvmrc`）。
 
 1. 启动后端，默认地址为 `http://localhost:8080`；
 2. 安装依赖并启动开发服务器：

@@ -12,6 +12,7 @@
 | **高频任务与数量限制** | 后端校验 Cron 表达式并计算前两次触发间隔，默认最小间隔 5 分钟，屏蔽每秒/每分钟等高频任务；每个用户最多创建 20 个任务，上限可通过 `agent.schedule.max-per-user` 配置 |
 | **任务管理界面** | 独立「定时任务」页面分页展示任务，关键信息单行呈现；支持查看历史生成记录、立即生成、修改执行时间、停止/恢复与删除；管理员可查看和操作全部用户的任务 |
 | **个人中心与密码管理** | 点击右上角用户信息打开个人中心，可查看账号信息并修改密码；修改成功后保留当前登录、吊销其他设备会话。管理员可在「用户管理」中为任意用户重置密码，重置后目标用户需使用新密码重新登录 |
+| **前端工具链升级** | 前端运行与构建基线升级到 Node.js `24.24.0` / npm 11，构建工具升级为 Vite `8.4.2` + `@vitejs/plugin-vue` `6.1.1`；同步升级 markdown-it 15、DOMPurify 3.5，消除 Vite 8 下的 Node 内置模块外置警告。新增 `.nvmrc` / `.node-version`，可使用 `nvm use` 切换版本，锁文件升级为 npm 11 的 lockfileVersion 3 |
 | **数据库序列会话 ID** | 数据问答与智能报表共用 PostgreSQL 序列 `conversation_id_seq`，生成 `conv-<yyyyMMdd>-<序号>` / `rep-<yyyyMMdd>-<序号>`；前端通过 `POST /api/conversations/next-id` 取号，系统不再使用 UUID 或前端随机会话 ID |
 
 ## v2.1.1 更新亮点
@@ -89,7 +90,7 @@ RinBi 是一款具有数据分析和报表自动化导出能力的企业级Agent
 | 日志 | Log4j2 2.24.3（`spring-boot-starter-log4j2`） |
 | 测试 | JUnit Jupiter 5.12.2、Spring Boot Test、Mockito 5.17.0、MockMvc |
 | 开发 | Spring Boot DevTools 3.5.16（热部署 / LiveReload） |
-| 前端 | Vue 3.2、Vite 2.9、Element Plus 2.2、markdown-it、DOMPurify、ECharts 5.4 |
+| 前端 | Vue 3.2、Vite 8.4、Element Plus 2.2、markdown-it、DOMPurify、ECharts 5.4 |
 
 ## 项目结构
 
@@ -197,7 +198,7 @@ ReportController ─► ReportService
 - JDK 21（`pom.xml` 中 `java.version=21`；Spring Boot 3.5.16 最低要求 JDK 17）
 - Maven 3.6.3+（推荐 3.9.x；`maven-compiler-plugin` 3.14.1 要求 Maven ≥ 3.6.3）
 - PostgreSQL 12+（保存用户、数据源、历史会话、报表收藏、定时任务与 Quartz 触发器；需先创建 `rinbidb` 数据库）
-- Node.js 14.16+（前端构建使用 Vite 2，兼容该版本）
+- Node.js 24.24.0+ 与 npm 11+（前端使用 Vite 8；推荐通过 `RinBIFrontend/.nvmrc` 切换）
 - 可访问的 LLM 服务；或本地 Ollama（可选）。模型地址与 API Key 在首次启动后由管理员在「管理控制台 → 模型配置」录入，不需要写进配置文件
 
 ### 1. 配置环境变量
